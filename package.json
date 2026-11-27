@@ -4,10 +4,10 @@
   "description": "flowpin saves feature flag values when a workflow starts and reuses them across services until it completes.",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "dev" : "nodemon index.js",
-    "start": "node index.js"
-  },
+  "test": "node --test",
+  "dev" : "nodemon index.js",
+  "start": "node index.js"
+},
   "repository": {
     "type": "git",
     "url": "git+https://github.com/waqas60/flowpin.git"

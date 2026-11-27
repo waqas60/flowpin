@@ -1,5 +1,6 @@
 import "dotenv/config";
 import express from "express"
+import flagsmithRouter from "./src/integrations/flagsmith/flagsmith.routes.js";
 const app = express()
 
 app.get("/health", (req, res) => {
@@ -8,5 +9,7 @@ app.get("/health", (req, res) => {
             "message": "FlagPin backend is running"
     })
 });
+
+app.use("/api/integrations/flagsmith", flagsmithRouter);
 
 app.listen(3000)
