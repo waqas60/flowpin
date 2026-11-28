@@ -5,6 +5,7 @@
   "main": "index.js",
   "scripts": {
     "test": "node --test tests/flagsmith.test.js tests/github-workflow.test.js tests/database.test.js",
+    "test:db": "node --test tests/workflow-persistence.integration.test.js",
     "test:e2e": "playwright test",
     "dev": "nodemon index.js",
     "start": "node index.js"

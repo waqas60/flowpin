@@ -110,7 +110,7 @@ describe("Database configuration and connection", () => {
 });
 
 describe("WorkflowSnapshot schema and repository", () => {
-  it("validates WorkflowSnapshot schema constraints", () => {
+  it("validates WorkflowSnapshot schema constraints", async () => {
     const invalidDoc = new WorkflowSnapshot({
       snapshotId: "not-a-uuid",
       workflowName: "",
@@ -118,14 +118,18 @@ describe("WorkflowSnapshot schema and repository", () => {
       status: "unknown",
     });
 
-    const validationError = invalidDoc.validateSync();
-    assert.ok(validationError);
-    assert.ok(validationError.errors.snapshotId);
-    assert.ok(validationError.errors.workflowName);
-    assert.ok(validationError.errors.environmentId);
-    assert.ok(validationError.errors.status);
-    assert.ok(validationError.errors.repository);
-    assert.ok(validationError.errors.flags);
+    await assert.rejects(
+      () => invalidDoc.validate(),
+      (validationError) => {
+        assert.ok(validationError.errors.snapshotId);
+        assert.ok(validationError.errors.workflowName);
+        assert.ok(validationError.errors.environmentId);
+        assert.ok(validationError.errors.status);
+        assert.ok(validationError.errors.repository);
+        assert.ok(validationError.errors.flags);
+        return true;
+      }
+    );
   });
 
   it("formats stored documents and maps duplicate key and unavailable DB errors", async () => {

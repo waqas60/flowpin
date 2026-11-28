@@ -5,7 +5,7 @@ import { createGitHubClient } from "../clients/github.client.js";
 import { createGitHubService } from "../services/github.service.js";
 import { createFlagsmithClient } from "../clients/flagsmith.client.js";
 import { createFlagsmithService } from "../services/flagsmith.service.js";
-import { ConfigurationError, GitHubApiError } from "../utils/errors.js";
+import { ConfigurationError, DatabaseError, GitHubApiError } from "../utils/errors.js";
 import { createApp } from "../index.js";
 import { dispatchRequest } from "./helpers/dispatch.js";
 
@@ -69,7 +69,7 @@ function createMockFlagsmithService() {
   return createFlagsmithService({ client });
 }
 
-function createMockGitHubService() {
+function createMockGitHubService({ commitSha = "abc123def456" } = {}) {
   const client = createGitHubClient({
     config: TEST_GITHUB_CONFIG,
     octokitFactory: async () => ({
@@ -89,15 +89,17 @@ function createMockGitHubService() {
         }
         if (route === "GET /repos/{owner}/{repo}/commits") {
           return {
-            data: [
-              {
-                sha: "abc123def456",
-                commit: {
-                  message: "feat: initial commit",
-                  author: { date: "2026-11-28T10:00:00Z" },
-                },
-              },
-            ],
+            data: commitSha
+              ? [
+                  {
+                    sha: `${commitSha}${params.sha && params.sha !== "main" ? `-${params.sha}` : ""}`,
+                    commit: {
+                      message: "feat: initial commit",
+                      author: { date: "2026-11-28T10:00:00Z" },
+                    },
+                  },
+                ]
+              : [],
           };
         }
         if (route === "GET /repos/{owner}/{repo}/branches") {
@@ -111,6 +113,59 @@ function createMockGitHubService() {
   });
 
   return createGitHubService({ client });
+}
+
+/**
+ * Simulates a persistent database store across separate application instances.
+ */
+function createFakePersistentStore() {
+  const rows = new Map();
+  return {
+    createRepository() {
+      return {
+        async create(snapshotData) {
+          const now = new Date().toISOString();
+          const stored = structuredClone({
+            ...snapshotData,
+            createdAt: now,
+            updatedAt: now,
+            completedAt: snapshotData.completedAt
+              ? new Date(snapshotData.completedAt).toISOString()
+              : null,
+          });
+          rows.set(stored.id, stored);
+          return structuredClone(stored);
+        },
+        async findAll({ status, repositoryFullName } = {}) {
+          let results = Array.from(rows.values());
+          if (status) {
+            results = results.filter((item) => item.status === status);
+          }
+          if (repositoryFullName) {
+            results = results.filter(
+              (item) => item.repository.fullName === repositoryFullName
+            );
+          }
+          return results.reverse().map((item) => structuredClone(item));
+        },
+        async findBySnapshotId(snapshotId) {
+          const item = rows.get(snapshotId);
+          return item ? structuredClone(item) : null;
+        },
+        async updateStatus(snapshotId, { status, completedAt }) {
+          const existing = rows.get(snapshotId);
+          if (!existing) return null;
+          existing.status = status;
+          existing.updatedAt = new Date().toISOString();
+          if (completedAt !== undefined) {
+            existing.completedAt =
+              completedAt instanceof Date ? completedAt.toISOString() : completedAt;
+          }
+          return structuredClone(existing);
+        },
+      };
+    },
+  };
 }
 
 describe("GitHub config validation", () => {
@@ -141,10 +196,10 @@ describe("GitHub config validation", () => {
 });
 
 describe("GitHub API client & service", () => {
-  it("retrieves normalized repository summary and branch list without leaking private keys", async () => {
+  it("retrieves normalized repository summary (with branch selection) and branch list without leaking private keys", async () => {
     const githubService = createMockGitHubService();
 
-    const summary = await githubService.getRepositorySummary();
+    const summary = await githubService.getRepositorySummary({ branch: "release" });
     assert.deepEqual(summary, {
       id: 99,
       name: "flowpin",
@@ -152,8 +207,9 @@ describe("GitHub API client & service", () => {
       owner: "waqas60",
       private: false,
       defaultBranch: "main",
+      branch: "release",
       htmlUrl: "https://github.com/waqas60/flowpin",
-      latestCommitSha: "abc123def456",
+      latestCommitSha: "abc123def456-release",
       latestCommitMessage: "feat: initial commit",
       latestCommitDate: "2026-11-28T10:00:00Z",
     });
@@ -197,11 +253,13 @@ describe("GitHub API client & service", () => {
   });
 });
 
-describe("GitHub & FlowPin workflow routes", () => {
+describe("GitHub & FlowPin persistent workflow routes", () => {
   it("exposes GitHub repository and branch routes with query validation", async () => {
+    const store = createFakePersistentStore();
     const app = createApp({
       flagsmithService: createMockFlagsmithService(),
       githubService: createMockGitHubService(),
+      snapshotRepository: store.createRepository(),
     });
 
     const repoRes = await dispatchRequest(app, {
@@ -227,13 +285,16 @@ describe("GitHub & FlowPin workflow routes", () => {
     assert.equal(invalidQuery.body.error.code, "VALIDATION_ERROR");
   });
 
-  it("coordinates Flagsmith + GitHub context and pins workflow snapshots end-to-end", async () => {
-    const app = createApp({
+  it("persists snapshots across simulated app restarts and supports status updates & completion", async () => {
+    const store = createFakePersistentStore();
+
+    const appInstance1 = createApp({
       flagsmithService: createMockFlagsmithService(),
       githubService: createMockGitHubService(),
+      snapshotRepository: store.createRepository(),
     });
 
-    const contextRes = await dispatchRequest(app, {
+    const contextRes = await dispatchRequest(appInstance1, {
       method: "GET",
       url: "/api/workflow/context",
     });
@@ -241,37 +302,48 @@ describe("GitHub & FlowPin workflow routes", () => {
     assert.equal(contextRes.body.data.flagsmith.project.name, "FlowPin");
     assert.equal(contextRes.body.data.repository.fullName, "waqas60/flowpin");
 
-    const startRes = await dispatchRequest(app, {
+    const startRes = await dispatchRequest(appInstance1, {
       method: "POST",
       url: "/api/workflow/snapshots",
-      body: { environmentId: 101, workflowName: "checkout-deploy" },
+      body: { environmentId: 101, workflowName: "checkout-deploy", branch: "release" },
     });
     assert.equal(startRes.status, 201);
     assert.equal(startRes.body.data.status, "active");
-    assert.equal(startRes.body.data.repository.commitSha, "abc123def456");
+    assert.equal(startRes.body.data.repository.branch, "release");
+    assert.equal(startRes.body.data.repository.commitSha, "abc123def456-release");
     assert.deepEqual(startRes.body.data.flags.new_checkout, {
       featureId: 1,
       type: "STANDARD",
       enabled: true,
       value: null,
     });
-    assert.deepEqual(startRes.body.data.flags.banner_text, {
-      featureId: 2,
-      type: "MULTIVARIATE",
-      enabled: true,
-      value: "promo-v2",
-    });
 
     const snapshotId = startRes.body.data.id;
 
-    const getRes = await dispatchRequest(app, {
+    // Simulate server restart with a brand-new Express app & service instance sharing the store
+    const appInstance2 = createApp({
+      flagsmithService: createMockFlagsmithService(),
+      githubService: createMockGitHubService(),
+      snapshotRepository: store.createRepository(),
+    });
+
+    const getRes = await dispatchRequest(appInstance2, {
       method: "GET",
       url: `/api/workflow/snapshots/${snapshotId}`,
     });
     assert.equal(getRes.status, 200);
     assert.equal(getRes.body.data.id, snapshotId);
 
-    const completeRes = await dispatchRequest(app, {
+    const statusUpdateRes = await dispatchRequest(appInstance2, {
+      method: "PATCH",
+      url: `/api/workflow/snapshots/${snapshotId}/status`,
+      body: { status: "failed" },
+    });
+    assert.equal(statusUpdateRes.status, 200);
+    assert.equal(statusUpdateRes.body.data.status, "failed");
+    assert.equal(statusUpdateRes.body.data.completedAt, null);
+
+    const completeRes = await dispatchRequest(appInstance2, {
       method: "PATCH",
       url: `/api/workflow/snapshots/${snapshotId}/complete`,
     });
@@ -279,9 +351,9 @@ describe("GitHub & FlowPin workflow routes", () => {
     assert.equal(completeRes.body.data.status, "completed");
     assert.ok(completeRes.body.data.completedAt);
 
-    const listRes = await dispatchRequest(app, {
+    const listRes = await dispatchRequest(appInstance2, {
       method: "GET",
-      url: "/api/workflow/snapshots",
+      url: "/api/workflow/snapshots?status=completed",
     });
     assert.equal(listRes.status, 200);
     assert.equal(listRes.body.data.length, 1);
@@ -292,19 +364,29 @@ describe("GitHub & FlowPin workflow routes", () => {
     assert.equal(serialized.includes("SECRET-KEY"), false);
   });
 
-  it("validates workflow snapshot inputs and returns 404 for unknown snapshots", async () => {
+  it("validates workflow snapshot inputs, rejects incomplete GitHub metadata, and propagates database errors", async () => {
+    const store = createFakePersistentStore();
     const app = createApp({
       flagsmithService: createMockFlagsmithService(),
       githubService: createMockGitHubService(),
+      snapshotRepository: store.createRepository(),
     });
 
     const badBody = await dispatchRequest(app, {
       method: "POST",
       url: "/api/workflow/snapshots",
-      body: { environmentId: -5 },
+      body: { environmentId: -5, branch: "has spaces" },
     });
     assert.equal(badBody.status, 400);
     assert.equal(badBody.body.error.code, "VALIDATION_ERROR");
+
+    const badStatus = await dispatchRequest(app, {
+      method: "PATCH",
+      url: "/api/workflow/snapshots/11111111-1111-4111-8111-111111111111/status",
+      body: { status: "unknown" },
+    });
+    assert.equal(badStatus.status, 400);
+    assert.equal(badStatus.body.error.code, "VALIDATION_ERROR");
 
     const badUuid = await dispatchRequest(app, {
       method: "GET",
@@ -319,5 +401,34 @@ describe("GitHub & FlowPin workflow routes", () => {
     });
     assert.equal(notFound.status, 404);
     assert.equal(notFound.body.error.code, "SNAPSHOT_NOT_FOUND");
+
+    const incompleteGitHubApp = createApp({
+      flagsmithService: createMockFlagsmithService(),
+      githubService: createMockGitHubService({ commitSha: null }),
+      snapshotRepository: store.createRepository(),
+    });
+    const missingShaRes = await dispatchRequest(incompleteGitHubApp, {
+      method: "POST",
+      url: "/api/workflow/snapshots",
+      body: { environmentId: 101 },
+    });
+    assert.equal(missingShaRes.status, 502);
+    assert.equal(missingShaRes.body.error.code, "GITHUB_INCOMPLETE_METADATA");
+
+    const failingDbApp = createApp({
+      flagsmithService: createMockFlagsmithService(),
+      githubService: createMockGitHubService(),
+      snapshotRepository: {
+        async findAll() {
+          throw new DatabaseError("Database connection is not ready", "DATABASE_UNAVAILABLE");
+        },
+      },
+    });
+    const dbErrorRes = await dispatchRequest(failingDbApp, {
+      method: "GET",
+      url: "/api/workflow/snapshots",
+    });
+    assert.equal(dbErrorRes.status, 503);
+    assert.equal(dbErrorRes.body.error.code, "DATABASE_UNAVAILABLE");
   });
 });

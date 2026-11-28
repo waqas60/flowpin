@@ -4,7 +4,11 @@ import { ConfigurationError } from "../utils/errors.js";
 /**
  * Normalizes GitHub repository and latest commit details.
  */
-export function normalizeRepository(repoData, latestCommit = null) {
+export function normalizeRepository(
+  repoData,
+  latestCommit = null,
+  selectedBranch = null
+) {
   if (!repoData || typeof repoData !== "object") {
     return null;
   }
@@ -16,6 +20,7 @@ export function normalizeRepository(repoData, latestCommit = null) {
     owner: repoData.owner?.login ?? null,
     private: Boolean(repoData.private),
     defaultBranch: repoData.default_branch ?? null,
+    branch: selectedBranch ?? repoData.default_branch ?? null,
     htmlUrl: repoData.html_url ?? null,
     latestCommitSha: latestCommit?.sha ?? null,
     latestCommitMessage: latestCommit?.commit?.message ?? null,
@@ -60,12 +65,13 @@ export function createGitHubService({ client = createGitHubClient() } = {}) {
   async function getRepositorySummary(target = {}) {
     const { owner, repo } = resolveTarget(target);
     const repoData = await client.getRepository({ owner, repo });
+    const selectedBranch = (target.branch || "").trim() || repoData.default_branch;
     const latestCommit = await client.getLatestCommit({
       owner,
       repo,
-      branch: repoData.default_branch,
+      branch: selectedBranch,
     });
-    return normalizeRepository(repoData, latestCommit);
+    return normalizeRepository(repoData, latestCommit, selectedBranch);
   }
 
   async function listBranches(target = {}) {

@@ -9,6 +9,7 @@ export function createWorkflowController(service = defaultWorkflowService) {
       const context = await service.getWorkflowContext({
         owner: req.query.owner,
         repo: req.query.repo,
+        branch: req.query.branch,
       });
       res.status(200).json({ success: true, data: context });
     } catch (error) {
@@ -25,23 +26,42 @@ export function createWorkflowController(service = defaultWorkflowService) {
     }
   }
 
-  function listSnapshots(req, res) {
-    const snapshots = service.listWorkflowSnapshots();
-    res.status(200).json({ success: true, data: snapshots });
+  async function listSnapshots(req, res, next) {
+    try {
+      const snapshots = await service.listWorkflowSnapshots({
+        status: req.query.status,
+        repositoryFullName: req.query.repo,
+      });
+      res.status(200).json({ success: true, data: snapshots });
+    } catch (error) {
+      next(error);
+    }
   }
 
-  function getSnapshot(req, res, next) {
+  async function getSnapshot(req, res, next) {
     try {
-      const snapshot = service.getWorkflowSnapshot(req.params.snapshotId);
+      const snapshot = await service.getWorkflowSnapshot(req.params.snapshotId);
       res.status(200).json({ success: true, data: snapshot });
     } catch (error) {
       next(error);
     }
   }
 
-  function completeSnapshot(req, res, next) {
+  async function updateSnapshotStatus(req, res, next) {
     try {
-      const snapshot = service.completeWorkflowSnapshot(req.params.snapshotId);
+      const snapshot = await service.updateWorkflowSnapshotStatus(
+        req.params.snapshotId,
+        req.body.status
+      );
+      res.status(200).json({ success: true, data: snapshot });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async function completeSnapshot(req, res, next) {
+    try {
+      const snapshot = await service.completeWorkflowSnapshot(req.params.snapshotId);
       res.status(200).json({ success: true, data: snapshot });
     } catch (error) {
       next(error);
@@ -53,6 +73,7 @@ export function createWorkflowController(service = defaultWorkflowService) {
     startSnapshot,
     listSnapshots,
     getSnapshot,
+    updateSnapshotStatus,
     completeSnapshot,
   };
 }

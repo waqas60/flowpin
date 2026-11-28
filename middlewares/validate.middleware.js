@@ -1,4 +1,5 @@
 import { ValidationError } from "../utils/errors.js";
+import { WORKFLOW_STATUSES } from "../models/workflowSnapshot.model.js";
 
 const VALID_FEATURE_TYPES = new Set(["STANDARD", "MULTIVARIATE"]);
 
@@ -205,7 +206,7 @@ export function validateUuidParam(paramName) {
  * Validates payload for starting a pinned FlowPin workflow snapshot.
  */
 export function validateWorkflowSnapshotBody(req, res, next) {
-  const { environmentId, workflowName, owner, repo } = req.body;
+  const { environmentId, workflowName, owner, repo, branch } = req.body;
   const errors = [];
 
   if (
@@ -232,8 +233,47 @@ export function validateWorkflowSnapshotBody(req, res, next) {
     errors.push("owner and repo must be valid GitHub identifiers");
   }
 
+  if (
+    branch !== undefined &&
+    (typeof branch !== "string" || branch.trim().length === 0 || /\s/.test(branch))
+  ) {
+    errors.push("branch must be a non-empty string without spaces");
+  }
+
   if (errors.length > 0) {
     return next(new ValidationError("Invalid workflow snapshot payload", "VALIDATION_ERROR", errors));
+  }
+  next();
+}
+
+/**
+ * Validates payload for updating a workflow snapshot's status.
+ */
+export function validateWorkflowStatusBody(req, res, next) {
+  const { status } = req.body;
+  if (typeof status !== "string" || !WORKFLOW_STATUSES.includes(status)) {
+    return next(
+      new ValidationError(
+        `status must be one of: ${WORKFLOW_STATUSES.join(", ")}`,
+        "VALIDATION_ERROR"
+      )
+    );
+  }
+  next();
+}
+
+/**
+ * Validates optional query filters when listing workflow snapshots.
+ */
+export function validateWorkflowListQuery(req, res, next) {
+  const { status } = req.query || {};
+  if (status !== undefined && !WORKFLOW_STATUSES.includes(String(status))) {
+    return next(
+      new ValidationError(
+        `status query filter must be one of: ${WORKFLOW_STATUSES.join(", ")}`,
+        "VALIDATION_ERROR"
+      )
+    );
   }
   next();
 }

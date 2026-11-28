@@ -4,7 +4,9 @@ import {
   requireJsonBody,
   validateOptionalRepoQuery,
   validateUuidParam,
+  validateWorkflowListQuery,
   validateWorkflowSnapshotBody,
+  validateWorkflowStatusBody,
 } from "../middlewares/validate.middleware.js";
 
 /**
@@ -15,7 +17,7 @@ export function createWorkflowRouter(service) {
   const controller = createWorkflowController(service);
 
   router.get("/context", validateOptionalRepoQuery, controller.getContext);
-  router.get("/snapshots", controller.listSnapshots);
+  router.get("/snapshots", validateWorkflowListQuery, controller.listSnapshots);
   router.post(
     "/snapshots",
     requireJsonBody,
@@ -26,6 +28,13 @@ export function createWorkflowRouter(service) {
     "/snapshots/:snapshotId",
     validateUuidParam("snapshotId"),
     controller.getSnapshot
+  );
+  router.patch(
+    "/snapshots/:snapshotId/status",
+    validateUuidParam("snapshotId"),
+    requireJsonBody,
+    validateWorkflowStatusBody,
+    controller.updateSnapshotStatus
   );
   router.patch(
     "/snapshots/:snapshotId/complete",
