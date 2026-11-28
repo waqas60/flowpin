@@ -1,25 +1,38 @@
-# FlowPin Milestone Status (Milestone 4 — Database Persistence & Workflow Reliability)
+# FlowPin Project Status
 
-## Completed & Verified (Code + Automated Unit/Mocked Tests)
+## Implemented Architecture & Features
 
-1. **Database Connection & Configuration (`config/database.js`, `utils/errors.js`)**
-   - MongoDB + Mongoose connection configuration (`MONGODB_URI`, `MONGODB_DB_NAME`, `MONGODB_TIMEOUT_MS`), fail-fast startup behavior, graceful disconnect on `SIGINT`/`SIGTERM`, and `/health` database readiness status.
+1. **PostgreSQL + Prisma Migration (MongoDB/Mongoose Completely Removed)**
+   - Relational schema in `prisma/schema.prisma` (`Repository`, `Environment`, `FeatureFlag`, `Workflow`, `WorkflowSnapshot`, `WebhookDelivery`, `Scan`, `ScanResult`, `DependencyEdge`) with SQL migration `prisma/migrations/0001_init/migration.sql`.
+   - Fail-fast database startup, `/health` DB connectivity check, and graceful shutdown.
 
-2. **Workflow Snapshot Schema & Repository (`models/workflowSnapshot.model.js`, `repositories/workflowSnapshot.repository.js`)**
-   - Mongoose schema with unique `snapshotId` UUID index, repository metadata subdocument, validated `flags` map, `status` enum (`active`, `completed`, `failed`, `cancelled`), `timestamps`, and query indexes.
-   - Repository data-access layer handling `create`, `findAll`, `findBySnapshotId`, `updateStatus`, duplicate-key (`409`), validation (`400`), and disconnected/DB error (`503`) mapping.
+2. **Full TypeScript Backend + Zod Validation**
+   - All backend source files converted to strict TypeScript under `src/` compiling cleanly to `dist/`.
+   - All runtime environment variables, params, queries, and JSON request bodies validated with Zod.
+   - All obsolete root JavaScript backend files and Mongoose models removed.
 
-3. **Persistent Workflow Service & GitHub Branch Integration (`services/workflow.service.js`, `services/github.service.js`, `controllers/workflow.controller.js`, `routes/workflow.routes.js`, `middlewares/validate.middleware.js`)**
-   - Replaced in-memory `Map` storage with persistent repository calls.
-   - Added `PATCH /api/workflow/snapshots/:snapshotId/status`, `?status=` / `?repo=` filtering on `GET /api/workflow/snapshots`, and optional `branch` selection in GitHub repository summary & snapshot creation.
-   - Rejects incomplete GitHub metadata (`GITHUB_INCOMPLETE_METADATA`) rather than saving misleading snapshots.
+3. **GitHub App Integration & Verified Webhooks**
+   - Installation repositories, repo metadata, branch listing, file tree & source file retrieval.
+   - HMAC-SHA256 webhook verification (`X-Hub-Signature-256`) and duplicate delivery protection (`WebhookDelivery.deliveryId` unique constraint).
+   - Live GitHub App repository read verified against `waqas60/flowpin`.
 
-4. **Automated Tests (`tests/database.test.js`, `tests/github-workflow.test.js`, `tests/flagsmith.test.js`, `tests/workflow-persistence.integration.test.js`)**
-   - `npm test`: 26/26 passed across 8 suites (mocked Flagsmith/GitHub/DB, including simulated cross-instance restart persistence).
-   - `npm run test:db`: Real MongoDB disconnect/reconnect persistence test ready (requires `MONGODB_TEST_URI`).
+4. **Flagsmith Management API Integration**
+   - Project, environment, feature CRUD, and environment-specific feature-state toggling.
+   - Mocked unit/route tests verified; live Flagsmith API calls await `FLAGSMITH_API_TOKEN` and `FLAGSMITH_PROJECT_ID` in `.env`.
 
-## Pending / Requires External Services
+5. **Persistent Workflows, Source-Code Flag Scanner & Dependency Impact Analysis**
+   - Relational workflow + snapshot creation, filtering, status transitions, and completion in PostgreSQL.
+   - Pattern-based feature-flag scanner across JS/TS/Python files with matched vs unmatched classification.
+   - Reverse-dependency BFS impact analysis distinguishing direct flag files from inferred dependent files.
 
-1. **Live MongoDB Restart Persistence Check**: Not executed against a live MongoDB server yet because MongoDB is not installed/running in this environment (`MONGODB_TEST_URI` unset).
-2. **Live Flagsmith API Verification**: Pending `FLAGSMITH_API_TOKEN` and `FLAGSMITH_PROJECT_ID` in `.env`.
-3. **Remaining Application Features**: GitHub webhooks, source-code feature-flag scanning, dependency impact analysis, and frontend dashboard UI.
+6. **React + TypeScript + Vite Dashboard (`frontend/`)**
+   - Connected directly to `/health`, GitHub, Webhooks, Flagsmith, Workflows/Snapshots, and Scanner/Impact endpoints with loading, empty, success, and error states.
+
+## Verification Status Summary
+
+- **Backend TypeScript compilation (`npm run build`)**: Verified (0 errors).
+- **Backend unit & API test suite (`npm test`)**: Verified (21/21 passing across 9 suites with mocked DB/APIs).
+- **Frontend TypeScript & Vite build (`npm run frontend:build`)**: Verified.
+- **GitHub App live read-only API**: Verified against `waqas60/flowpin`.
+- **PostgreSQL live migration & restart persistence (`npm run test:db`)**: Implemented; requires a running PostgreSQL server (`DATABASE_URL` / `TEST_DATABASE_URL`) to execute live.
+- **Flagsmith live API & GitHub live webhook delivery**: Implemented; requires `FLAGSMITH_API_TOKEN`/`FLAGSMITH_PROJECT_ID` and `GITHUB_WEBHOOK_SECRET` + public webhook URL to execute live.

@@ -1,216 +1,228 @@
 # FlowPin
 
-FlowPin connects **Flagsmith** feature flags and **GitHub** repository metadata so workflows can pin (snapshot) feature flag values at startup, persist them in **MongoDB**, and reuse them consistently across services until completion.
+## 1. What FlowPin Does
+
+FlowPin connects **Flagsmith** feature flags and **GitHub** repositories to pin (snapshot) environment feature-flag states per workflow in **PostgreSQL**, process verified **GitHub webhooks**, scan source repositories for feature-flag usage, and compute static dependency impact across files.
 
 ---
 
-## Database Selection
+## 2. Project Architecture
 
-FlowPin uses **MongoDB** (with **Mongoose**).
-
-**Why MongoDB:**
-- Each workflow snapshot stores a nested `repository` object alongside a dynamic `flags` map whose keys and value types vary by Flagsmith project and environment. MongoDB's document model stores this naturally without rigid join tables or schema migrations per flag.
-- Mongoose provides schema-level validation (`snapshotId` UUID format, `status` enum), automatic `createdAt` / `updatedAt` timestamps, unique constraints, and query indexes (`status`, `repository.fullName`, `createdAt`).
+```text
+flowpin/
+  prisma/
+    schema.prisma
+    migrations/
+      0001_init/migration.sql
+  src/
+    config/          # Zod env validation & Prisma PostgreSQL lifecycle
+    controllers/     # Thin HTTP handlers
+    integrations/    # External GitHub & Flagsmith API clients
+    middlewares/     # Zod validation & centralized error middleware
+    repositories/    # Prisma data-access layer
+    routes/          # Express route definitions
+    services/        # Business logic (workflows, scanner, impact, webhooks)
+    types/           # Shared TypeScript interfaces
+    utils/           # Errors & static code analyzer
+    validators/      # Zod request schemas
+    app.ts           # Express app factory
+    server.ts        # Startup & graceful shutdown
+  frontend/          # React + TypeScript + Vite dashboard
+  tests/             # Node.js TypeScript test suites
+```
 
 ---
 
-## Prerequisites & Setup
+## 3. Technology Stack
 
-### 1. Prerequisites
+- **Backend**: Node.js, Express 5, TypeScript (strict), Zod
+- **Database**: PostgreSQL + Prisma ORM (`@prisma/client`)
+- **Integrations**: Octokit (`@octokit/auth-app`) for GitHub App & webhooks; Flagsmith Management API
+- **Frontend**: React 19, TypeScript, Vite
+- **Testing**: Node.js built-in test runner (`node --import tsx --test`)
 
-- **Node.js** v20+
-- **MongoDB** (local MongoDB Community Server or MongoDB Atlas)
+---
 
-### 2. Install dependencies
+## 4. Prerequisites
+
+- **Node.js** v20 or newer
+- **PostgreSQL** 14+ (local installation or managed instance)
+- A **GitHub App** (for repository access & webhooks)
+- A **Flagsmith** account with an Organisation Management API token
+
+---
+
+## 5. Installation
+
+Install backend and frontend dependencies:
 
 ```bash
 npm install
+npm --prefix frontend install
 ```
 
-### 3. Configure environment variables
+---
 
-Copy `.env.example` to `.env` and fill in your credentials:
+## 6. Environment Variables
+
+Copy `.env.example` to `.env` and fill in your values (never commit `.env` or `.pem` files):
+
+| Variable | Required | Description |
+| :--- | :--- | :--- |
+| `PORT` | No | Backend HTTP port (default `3000`) |
+| `NODE_ENV` | No | `development`, `test`, or `production` |
+| `CORS_ORIGIN` | No | Allowed frontend origin (e.g. `http://localhost:5173`) |
+| `DATABASE_URL` | Yes | PostgreSQL connection string (`postgresql://...`) |
+| `TEST_DATABASE_URL` | Test only | Isolated PostgreSQL connection string for `npm run test:db` |
+| `FLAGSMITH_API_URL` | No | Flagsmith base URL (default `https://api.flagsmith.com`) |
+| `FLAGSMITH_API_TOKEN` | Yes (for Flagsmith) | Flagsmith Organisation API Key |
+| `FLAGSMITH_PROJECT_ID` | Yes (for Flagsmith) | Flagsmith numeric project ID |
+| `GITHUB_APP_ID` | Yes (for GitHub) | GitHub App ID |
+| `GITHUB_INSTALLATION_ID` | Yes (for GitHub) | GitHub App installation ID |
+| `GITHUB_PRIVATE_KEY_PATH` | Yes (for GitHub) | Path to GitHub App `.pem` private key |
+| `GITHUB_WEBHOOK_SECRET` | Yes (for Webhooks) | HMAC-SHA256 webhook secret |
+| `GITHUB_OWNER` | Optional | Default GitHub owner/org |
+| `GITHUB_REPO` | Optional | Default GitHub repository name |
+
+---
+
+## 7. PostgreSQL Setup
+
+Create a PostgreSQL database (and optionally an isolated test database):
+
+```sql
+CREATE DATABASE flowpin;
+CREATE DATABASE flowpin_test;
+```
+
+Set `DATABASE_URL` in `.env`, e.g.:
 
 ```env
-PORT=3000
-
-# MongoDB Database
-MONGODB_URI=mongodb://127.0.0.1:27017/flowpin
-MONGODB_DB_NAME=flowpin
-
-# Flagsmith Management API
-FLAGSMITH_API_URL=https://api.flagsmith.com
-FLAGSMITH_API_TOKEN=your_management_api_token
-FLAGSMITH_PROJECT_ID=your_project_id
-
-# GitHub App Integration
-GITHUB_APP_ID=your_github_app_id
-GITHUB_INSTALLATION_ID=your_github_installation_id
-GITHUB_PRIVATE_KEY_PATH=keys/your-app.private-key.pem
-GITHUB_OWNER=your_github_username_or_org
-GITHUB_REPO=your_repository_name
+DATABASE_URL=postgresql://postgres:your_password@127.0.0.1:5432/flowpin?schema=public
 ```
 
-Required credentials:
-- **MongoDB**: Connection URI in `MONGODB_URI` (optional `MONGODB_DB_NAME`, optional `MONGODB_TIMEOUT_MS`). The server connects to MongoDB on startup and fails fast if the database is unavailable.
-- **Flagsmith Management API Token**: Organisation API Key (`Organisation -> API Access`), sent as `Authorization: Api-Key <token>`. Never expose this on the frontend.
-- **GitHub App**: App ID, Installation ID, and `.pem` private key stored locally in `keys/` (gitignored).
+---
 
-### 4. Start the server
+## 8. Prisma Migration Commands
+
+Generate Prisma Client and apply SQL migrations to your database:
 
 ```bash
-npm start
-# or during development:
+npm run prisma:generate
+npm run prisma:migrate
+```
+
+---
+
+## 9. Development Commands
+
+```bash
+# Start TypeScript backend in watch mode
 npm run dev
+
+# Start Vite React dashboard (proxies /api and /health to :3000)
+npm run frontend:dev
 ```
 
-Default URL: `http://localhost:3000`. The server closes its HTTP listener and MongoDB connection gracefully on `SIGINT` / `SIGTERM`.
-
 ---
 
-## Workflow Snapshot Schema (`workflow_snapshots`)
-
-| Field | Type | Constraints / Notes |
-| :--- | :--- | :--- |
-| `snapshotId` | `String` | Required, unique index, valid UUID (exposed as `id` in API JSON) |
-| `workflowName` | `String` | Required, trimmed (`1..120` chars) |
-| `environmentId` | `Number` | Required, positive integer |
-| `repository` | `Object` | `{ id, owner, name, fullName, defaultBranch, branch, commitSha, htmlUrl }` |
-| `flags` | `Object` | Map `{ [flagName]: { featureId, type, enabled, value } }` |
-| `status` | `String` | Enum: `active`, `completed`, `failed`, `cancelled` (default `active`) |
-| `completedAt` | `Date \| null` | Set when `status` transitions to `completed` |
-| `createdAt` / `updatedAt` | `Date` | Managed automatically by Mongoose `timestamps: true` |
-
-Indexes: `{ snapshotId: 1 }` (unique), `{ status: 1, createdAt: -1 }`, `{ "repository.fullName": 1, createdAt: -1 }`, `{ createdAt: -1 }`.
-
----
-
-## API Endpoints
-
-### Health
-
-- `GET /health`
-  ```json
-  {
-    "status": "success",
-    "message": "FlagPin backend is running",
-    "database": { "connected": true, "state": "connected" }
-  }
-  ```
-
-### Flagsmith Management API (`/api/integrations/flagsmith`)
-
-- `GET /api/integrations/flagsmith/flags` — Normalized project, environments (without `api_key`), and project-level features.
-- `GET /api/integrations/flagsmith/flags/:featureId` — Single normalized feature flag definition.
-- `POST /api/integrations/flagsmith/flags` — Create a project-level feature flag.
-  - Body: `{ "name": "new_checkout", "description": "Optional", "type": "STANDARD", "defaultEnabled": false, "initialValue": null }`
-- `PATCH /api/integrations/flagsmith/flags/:featureId` — Update global feature flag definition (`name`, `description`, `defaultEnabled`, `initialValue`, `isArchived`).
-- `GET /api/integrations/flagsmith/environments/:environmentId/flags` — List default environment-specific feature states.
-- `PATCH /api/integrations/flagsmith/environments/:environmentId/flags/:featureId/state` — Enable/disable or update value for a feature in a specific environment.
-  - Body: `{ "enabled": true, "featureStateValue": "optional_value" }`
-
-### GitHub Integration (`/api/integrations/github`)
-
-- `GET /api/integrations/github/repository` (optional `?owner=...&repo=...`) — Repository metadata and latest commit SHA.
-- `GET /api/integrations/github/branches` (optional `?owner=...&repo=...`) — Repository branches and head commit SHAs.
-
-### FlowPin Persistent Workflow Snapshots (`/api/workflow`)
-
-- `GET /api/workflow/context` (optional `?owner=...&repo=...&branch=...`) — Combined Flagsmith overview and GitHub repository summary.
-- `POST /api/workflow/snapshots` — Captures current Flagsmith environment flag states + GitHub repository/branch/commit SHA and persists a snapshot in MongoDB.
-  - Request body:
-    ```json
-    {
-      "environmentId": 101,
-      "workflowName": "checkout-deploy",
-      "branch": "main"
-    }
-    ```
-  - Response (`201 Created`):
-    ```json
-    {
-      "success": true,
-      "data": {
-        "id": "11111111-1111-4111-8111-111111111111",
-        "workflowName": "checkout-deploy",
-        "status": "active",
-        "environmentId": 101,
-        "repository": {
-          "id": 99,
-          "owner": "waqas60",
-          "name": "flowpin",
-          "fullName": "waqas60/flowpin",
-          "defaultBranch": "main",
-          "branch": "main",
-          "commitSha": "abc123def456",
-          "htmlUrl": "https://github.com/waqas60/flowpin"
-        },
-        "flags": {
-          "new_checkout": {
-            "featureId": 1,
-            "type": "STANDARD",
-            "enabled": true,
-            "value": null
-          }
-        },
-        "createdAt": "2026-11-28T10:00:00.000Z",
-        "updatedAt": "2026-11-28T10:00:00.000Z",
-        "completedAt": null
-      }
-    }
-    ```
-- `GET /api/workflow/snapshots` (optional `?status=active&repo=owner/name`) — Lists persisted workflow snapshots ordered newest first.
-- `GET /api/workflow/snapshots/:snapshotId` — Retrieves a snapshot by UUID (`404 SNAPSHOT_NOT_FOUND` if missing).
-- `PATCH /api/workflow/snapshots/:snapshotId/status` — Updates snapshot `status` (`active`, `completed`, `failed`, `cancelled`).
-- `PATCH /api/workflow/snapshots/:snapshotId/complete` — Marks an active workflow snapshot as `completed` and sets `completedAt`.
-
----
-
-## Error Handling
-
-Central error middleware returns structured JSON without stack traces, database URIs, API tokens, or private keys:
-
-```json
-{
-  "success": false,
-  "error": {
-    "code": "DATABASE_UNAVAILABLE",
-    "message": "Database connection is not ready"
-  }
-}
-```
-
-- `400`: `INVALID_JSON`, `INVALID_BODY`, `INVALID_PARAMETER`, `VALIDATION_ERROR`, `SNAPSHOT_VALIDATION_ERROR`, `FLAGSMITH_BAD_REQUEST`, `GITHUB_VALIDATION_ERROR`
-- `401` / `403`: `FLAGSMITH_UNAUTHORIZED`, `FLAGSMITH_FORBIDDEN`, `GITHUB_UNAUTHORIZED`, `GITHUB_FORBIDDEN`
-- `404`: `ROUTE_NOT_FOUND`, `ENVIRONMENT_NOT_FOUND`, `FEATURE_STATE_NOT_FOUND`, `SNAPSHOT_NOT_FOUND`, `FLAGSMITH_NOT_FOUND`, `GITHUB_NOT_FOUND`
-- `409`: `DUPLICATE_SNAPSHOT_ID`
-- `429`: `FLAGSMITH_RATE_LIMITED`, `GITHUB_RATE_LIMITED`
-- `500`: `CONFIGURATION_ERROR` / `MISSING_*` / `INVALID_*`, `INTERNAL_ERROR`
-- `502` / `503` / `504`: `FLAGSMITH_*`, `GITHUB_*`, `DATABASE_CONNECTION_FAILED`, `DATABASE_UNAVAILABLE`, `DATABASE_OPERATION_FAILED`
-
----
-
-## Testing
-
-### Unit & mocked persistence tests (no external services required)
+## 10. Production Build & Start Commands
 
 ```bash
+# Compile backend TypeScript to dist/
+npm run build
+
+# Start compiled production backend
+npm start
+
+# Build frontend production bundle to frontend/dist/
+npm run frontend:build
+```
+
+Note: The backend refuses to start if `DATABASE_URL` is missing or PostgreSQL is unreachable.
+
+---
+
+## 11. GitHub App Setup
+
+1. Create a GitHub App in GitHub Developer Settings with **Repository contents (Read-only)** and **Metadata (Read-only)** permissions.
+2. Generate and download a private key `.pem` file into `keys/` (gitignored).
+3. Install the GitHub App on your target repository/organization and record `GITHUB_APP_ID`, `GITHUB_INSTALLATION_ID`, and `GITHUB_PRIVATE_KEY_PATH`.
+
+---
+
+## 12. GitHub Webhook Setup
+
+1. In your GitHub App settings, set the Webhook URL to `https://<your-host>/api/webhooks/github`.
+2. Subscribe to `push`, `installation`, and `installation_repositories` events.
+3. Set the webhook secret in `GITHUB_WEBHOOK_SECRET`. FlowPin verifies `X-Hub-Signature-256` against the raw request body using `crypto.timingSafeEqual` and deduplicates deliveries via `X-GitHub-Delivery`.
+
+---
+
+## 13. Flagsmith Setup
+
+1. In Flagsmith, open **Organisation -> API Access** and create an Organisation API Key (`FLAGSMITH_API_TOKEN`).
+2. Copy your Project ID into `FLAGSMITH_PROJECT_ID`.
+3. Requests use `Authorization: Api-Key <token>` exclusively on the backend.
+
+---
+
+## 14. API Endpoint Documentation
+
+All endpoints return `{ "success": true, "data": ... }` on success and `{ "success": false, "error": { "code", "message", "details"? } }` on error (except `/health`, which returns `{ "status", "message", "database" }`).
+
+- **Health**:
+  - `GET /health` — Backend and PostgreSQL connectivity status (`200` connected, `503` degraded).
+- **Flagsmith (`/api/integrations/flagsmith`)**:
+  - `GET /flags` — Project, environments (excluding `api_key`), and project features.
+  - `POST /flags` — Create project feature flag.
+  - `GET /flags/:featureId` — Get single feature flag.
+  - `PATCH /flags/:featureId` — Update global feature flag definition.
+  - `GET /environments/:environmentId/flags` — Get environment feature states.
+  - `PATCH /environments/:environmentId/flags/:featureId/state` — Enable/disable or update feature value in environment.
+- **GitHub (`/api/integrations/github`)**:
+  - `GET /installations/repositories` — List repositories accessible to the GitHub App installation.
+  - `GET /repository` (optional `?owner=&repo=&branch=`) — Repository metadata and latest commit SHA.
+  - `GET /branches` (optional `?owner=&repo=`) — List repository branches.
+- **Webhooks (`/api/webhooks`)**:
+  - `POST /github` — Verified GitHub webhook receiver with delivery deduplication.
+  - `GET /github/deliveries` — List recent recorded webhook deliveries.
+- **Workflows & Snapshots (`/api/workflow`)**:
+  - `GET /context` — Combined Flagsmith overview + GitHub repository summary.
+  - `GET /` — List workflows (optional `?status=&repo=`).
+  - `GET /snapshots` — List snapshots (optional `?status=&repo=&branch=&workflowId=`).
+  - `POST /snapshots` — Pin environment flags + repository/branch/commit SHA into PostgreSQL.
+  - `GET /snapshots/:snapshotId` — Get snapshot by UUID.
+  - `PATCH /snapshots/:snapshotId/status` — Update workflow/snapshot status (`ACTIVE`, `COMPLETED`, `FAILED`, `CANCELLED`).
+  - `PATCH /snapshots/:snapshotId/complete` — Mark workflow/snapshot `COMPLETED`.
+- **Source-Code Scanning & Impact (`/api/scans`)**:
+  - `POST /` — Scan repository files on selected/default branch and store results + import edges.
+  - `GET /` — List scans (optional `?repo=`).
+  - `GET /:scanId` — Get scan details, matched/unmatched flag references, and dependency edges.
+  - `GET /:scanId/impact` — Get direct flag files vs inferred reverse-dependency impacted files.
+
+---
+
+## 15. Testing Instructions
+
+```bash
+# TypeScript strict compile check
+npm run typecheck
+
+# Unit & API tests (mocked DB, Flagsmith, GitHub, Webhooks, Scanner/Impact)
 npm test
-```
 
-Runs `tests/flagsmith.test.js`, `tests/github-workflow.test.js`, and `tests/database.test.js` (`26` tests across `8` suites).
+# Real PostgreSQL restart-persistence test (requires an isolated test database)
+TEST_DATABASE_URL=postgresql://postgres:password@127.0.0.1:5432/flowpin_test npm run test:db
 
-### Real MongoDB persistence integration test
-
-Set `MONGODB_TEST_URI` to an isolated test database and run:
-
-```bash
-MONGODB_TEST_URI=mongodb://127.0.0.1:27017/flowpin_test npm run test:db
+# Frontend TypeScript & Vite build check
+npm run frontend:build
 ```
 
 ---
 
-## Known Limitations
+## 16. Current Limitations
 
-- **Live external verification**: Live Flagsmith verification requires `FLAGSMITH_API_TOKEN` / `FLAGSMITH_PROJECT_ID`, and live MongoDB restart-persistence verification requires a running MongoDB instance (`MONGODB_URI` / `MONGODB_TEST_URI`). Neither is configured in the current environment yet.
-- **Not yet implemented**: GitHub webhooks, source-code feature-flag scanning, dependency impact analysis, and frontend dashboard UI.
+- **Source-code scanner**: Uses regex pattern matching for explicit Flagsmith/feature-flag calls across `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, and `.py` files (max 100 files / 200 KB per file), excluding `node_modules`, `dist`, `build`, `.git`, etc. It is not a full AST parser.
+- **Dependency impact analysis**: Resolves static relative imports (`import`, `export ... from`, `require`, Python relative `from .x import y`). Path aliases (`@/`), dynamic expressions, and runtime DI are not resolved.
+- **Live infrastructure verification**: Live PostgreSQL migrations/restart tests and live Flagsmith API checks require providing `DATABASE_URL` / `TEST_DATABASE_URL` and `FLAGSMITH_API_TOKEN` / `FLAGSMITH_PROJECT_ID` in `.env`.
