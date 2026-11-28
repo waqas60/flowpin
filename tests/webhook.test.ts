@@ -9,7 +9,11 @@ import type {
   WebhookRepository,
 } from "../src/repositories/webhook.repository.js";
 import { createWebhookService } from "../src/services/webhook.service.js";
-import { dispatchRequest } from "./helpers/dispatch.js";
+import {
+  createTestAuthService,
+  dispatchRequest,
+  TEST_AUTH_HEADERS,
+} from "./helpers/dispatch.js";
 
 const WEBHOOK_SECRET = "test-github-webhook-secret";
 
@@ -92,13 +96,18 @@ function createFakeWebhookDeps() {
 describe("GitHub Webhooks", () => {
   it("verifies HMAC-SHA256 signatures, processes push events, and deduplicates deliveries", async () => {
     const { repositoryRepo, webhookRepository, repos } = createFakeWebhookDeps();
+    const triggered: Array<{ branch: string; commitSha: string }> = [];
     const webhookService = createWebhookService({
       webhookRepository,
       repositoryRepo,
       getSecret: () => WEBHOOK_SECRET,
+      onPushScan: async ({ branch, commitSha }) => {
+        triggered.push({ branch, commitSha });
+      },
     });
 
     const app = createApp({
+      authService: createTestAuthService(),
       webhookService,
       checkDbHealth: async () => ({
         connected: true,
@@ -138,6 +147,7 @@ describe("GitHub Webhooks", () => {
     assert.equal(res1.body.data.duplicate, false);
     assert.equal(res1.body.data.status, "processed");
     assert.equal(repos.get("waqas60/flowpin")?.lastCommitSha, "deadbeef1234567");
+    assert.deepEqual(triggered, [{ branch: "main", commitSha: "deadbeef1234567" }]);
 
     // Duplicate delivery ID must be ignored safely
     const resDup = await dispatchRequest<{
@@ -159,6 +169,7 @@ describe("GitHub Webhooks", () => {
     const listRes = await dispatchRequest<{ data: unknown[] }>(app, {
       method: "GET",
       url: "/api/webhooks/github/deliveries",
+      headers: TEST_AUTH_HEADERS,
     });
     assert.equal(listRes.status, 200);
     assert.equal(listRes.body.data.length, 1);

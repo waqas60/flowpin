@@ -131,19 +131,34 @@ export interface GitHubClient {
 
 export function createGitHubClient({
   config = null,
+  accessToken = null,
   octokitFactory = defaultOctokitFactory,
 }: {
   config?: GitHubConfig | null;
+  accessToken?: string | null;
   octokitFactory?: OctokitFactory;
 } = {}): GitHubClient {
   let cachedOctokit: OctokitLike | null = null;
 
   function resolveConfig(): GitHubConfig {
+    if (accessToken) {
+      return {
+        appId: "oauth",
+        installationId: 0,
+        privateKey: "",
+        defaultOwner: null,
+        defaultRepo: null,
+      };
+    }
     return config ?? getGitHubConfig();
   }
 
   async function getOctokit(): Promise<OctokitLike> {
     if (cachedOctokit) {
+      return cachedOctokit;
+    }
+    if (accessToken) {
+      cachedOctokit = new Octokit({ auth: accessToken }) as unknown as OctokitLike;
       return cachedOctokit;
     }
     const resolvedConfig = resolveConfig();
@@ -176,11 +191,34 @@ export function createGitHubClient({
     resolveConfig,
 
     async listInstalledRepositories() {
-      const data = await runRequest<{ repositories?: RawGitHubRepository[] }>(
-        "GET /installation/repositories",
-        { per_page: 50 }
-      );
-      return Array.isArray(data.repositories) ? data.repositories : [];
+      const allRepos: RawGitHubRepository[] = [];
+      if (accessToken) {
+        for (let page = 1; page <= 10; page += 1) {
+          const batch = await runRequest<RawGitHubRepository[]>("GET /user/repos", {
+            per_page: 100,
+            page,
+            sort: "updated",
+            affiliation: "owner,collaborator,organization_member",
+          });
+          const items = Array.isArray(batch) ? batch : [];
+          allRepos.push(...items);
+          if (items.length < 100) {
+            break;
+          }
+        }
+        return allRepos;
+      }
+
+      for (let page = 1; page <= 10; page += 1) {
+        const data = await runRequest<{ repositories?: RawGitHubRepository[] }>(
+          "GET /installation/repositories",
+          { per_page: 100, page }
+        );
+        const batch = Array.isArray(data.repositories) ? data.repositories : [];
+        allRepos.push(...batch);
+        if (batch.length < 100) break;
+      }
+      return allRepos;
     },
 
     async getRepository({ owner, repo }) {
@@ -203,11 +241,17 @@ export function createGitHubClient({
     },
 
     async listBranches({ owner, repo }) {
-      const branches = await runRequest<RawGitHubBranch[]>(
-        "GET /repos/{owner}/{repo}/branches",
-        { owner, repo, per_page: 30 }
-      );
-      return Array.isArray(branches) ? branches : [];
+      const allBranches: RawGitHubBranch[] = [];
+      for (let page = 1; page <= 10; page += 1) {
+        const batch = await runRequest<RawGitHubBranch[]>(
+          "GET /repos/{owner}/{repo}/branches",
+          { owner, repo, per_page: 100, page }
+        );
+        if (!Array.isArray(batch) || batch.length === 0) break;
+        allBranches.push(...batch);
+        if (batch.length < 100) break;
+      }
+      return allBranches;
     },
 
     async getRepositoryTree({ owner, repo, treeSha }) {

@@ -5,7 +5,11 @@ import { createFlagsmithService } from "../src/services/flagsmith.service.js";
 import { getFlagsmithConfig, type FlagsmithConfig } from "../src/config/env.js";
 import { ConfigurationError, FlagsmithApiError } from "../src/utils/errors.js";
 import { createApp } from "../src/app.js";
-import { dispatchRequest } from "./helpers/dispatch.js";
+import {
+  createTestAuthService,
+  dispatchRequest,
+  TEST_AUTH_HEADERS,
+} from "./helpers/dispatch.js";
 
 const TEST_CONFIG: FlagsmithConfig = {
   baseUrl: "https://api.flagsmith.com",
@@ -232,6 +236,7 @@ describe("Flagsmith routes, Zod validation, and error middleware", () => {
     });
 
     const app = createApp({
+      authService: createTestAuthService(),
       flagsmithService: createFlagsmithService({ client }),
       checkDbHealth: async () => ({ connected: true, provider: "postgresql", state: "connected" }),
     });
@@ -239,6 +244,7 @@ describe("Flagsmith routes, Zod validation, and error middleware", () => {
     const overviewRes = await dispatchRequest<{ success: boolean; data: { project: { id: number } } }>(app, {
       method: "GET",
       url: "/api/integrations/flagsmith/flags",
+      headers: TEST_AUTH_HEADERS,
     });
     assert.equal(overviewRes.status, 200);
     assert.equal(overviewRes.body.data.project.id, 42);
@@ -247,6 +253,7 @@ describe("Flagsmith routes, Zod validation, and error middleware", () => {
       method: "POST",
       url: "/api/integrations/flagsmith/flags",
       body: { name: "checkout_v2" },
+      headers: TEST_AUTH_HEADERS,
     });
     assert.equal(createRes.status, 201);
     assert.equal(createRes.body.data.name, "checkout_v2");
@@ -254,6 +261,7 @@ describe("Flagsmith routes, Zod validation, and error middleware", () => {
     const badParam = await dispatchRequest<{ error: { code: string } }>(app, {
       method: "GET",
       url: "/api/integrations/flagsmith/flags/abc",
+      headers: TEST_AUTH_HEADERS,
     });
     assert.equal(badParam.status, 400);
     assert.equal(badParam.body.error.code, "INVALID_PARAMETER");
@@ -262,6 +270,7 @@ describe("Flagsmith routes, Zod validation, and error middleware", () => {
       method: "POST",
       url: "/api/integrations/flagsmith/flags",
       body: { name: "", type: "BAD" },
+      headers: TEST_AUTH_HEADERS,
     });
     assert.equal(badBody.status, 400);
     assert.equal(badBody.body.error.code, "VALIDATION_ERROR");
@@ -270,6 +279,7 @@ describe("Flagsmith routes, Zod validation, and error middleware", () => {
       method: "POST",
       url: "/api/integrations/flagsmith/flags",
       body: "{bad-json",
+      headers: TEST_AUTH_HEADERS,
     });
     assert.equal(badJson.status, 400);
     assert.equal(badJson.body.error.code, "INVALID_JSON");

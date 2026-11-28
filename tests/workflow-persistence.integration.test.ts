@@ -14,6 +14,26 @@ import crypto from "node:crypto";
 
 const TEST_DATABASE_URL = (process.env.TEST_DATABASE_URL || "").trim();
 
+async function connectWithColdStartRetry(
+  env: NodeJS.ProcessEnv,
+  prisma: ReturnType<typeof getPrismaClient>,
+  maxAttempts = 3
+): Promise<void> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      await connectDatabase(env, prisma);
+      return;
+    } catch (err) {
+      lastError = err;
+      if (attempt < maxAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      }
+    }
+  }
+  throw lastError;
+}
+
 describe(
   "PostgreSQL real restart-persistence integration",
   { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL is not configured" },
@@ -22,7 +42,7 @@ describe(
       const env: NodeJS.ProcessEnv = { ...process.env, DATABASE_URL: TEST_DATABASE_URL };
       process.env.DATABASE_URL = TEST_DATABASE_URL;
       const prisma = getPrismaClient();
-      await connectDatabase(env, prisma);
+      await connectWithColdStartRetry(env, prisma);
 
       const createdWorkflowIds: string[] = [];
       let createdScanId: string | null = null;
@@ -186,6 +206,28 @@ describe(
         const persistedScan = await createScanRepository(prisma).findScanById(createdScanId);
         assert.ok(persistedScan);
         assert.equal(persistedScan.results.length, 1);
+
+        // Verify failed scan persistence and pagination
+        const failedScanRecord = await scanRepo.createScan({
+          repositoryId: persistedRepo.id,
+          branch: "main",
+          commitSha: "pg-failed-sha",
+        });
+        await scanRepo.failScan(failedScanRecord.id, "Simulated GitHub fetch failure");
+        const reloadedFailed = await scanRepo.findScanById(failedScanRecord.id);
+        assert.equal(reloadedFailed?.status, "FAILED");
+        assert.equal(reloadedFailed?.errorMessage, "Simulated GitHub fetch failure");
+
+        const pagedScans = await scanRepo.findAllScans("test-owner/flowpin-pg-test", {
+          limit: 1,
+          offset: 0,
+        });
+        assert.equal(pagedScans.length, 1);
+
+        const emptyFilterScans = await scanRepo.findAllScans("non-existent/repo");
+        assert.equal(emptyFilterScans.length, 0);
+
+        await prisma.scan.deleteMany({ where: { id: failedScanRecord.id } });
       } finally {
         if (createdScanId) {
           await prisma.scan.deleteMany({ where: { id: createdScanId } });

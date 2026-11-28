@@ -9,6 +9,7 @@ import type {
 } from "../types/workflow.js";
 
 export interface CreateWorkflowSnapshotRecordInput {
+  userId?: string;
   workflowName: string;
   repositoryId: number;
   environmentId: number | null;
@@ -20,6 +21,7 @@ export interface CreateWorkflowSnapshotRecordInput {
 }
 
 export interface SnapshotListFilters {
+  userId?: string;
   status?: WorkflowStatusValue;
   repositoryFullName?: string;
   branch?: string;
@@ -31,13 +33,15 @@ export interface WorkflowRepository {
     input: CreateWorkflowSnapshotRecordInput
   ): Promise<WorkflowSnapshotDto>;
   findSnapshots(filters?: SnapshotListFilters): Promise<WorkflowSnapshotDto[]>;
-  findSnapshotById(snapshotId: string): Promise<WorkflowSnapshotDto | null>;
+  findSnapshotById(snapshotId: string, userId?: string): Promise<WorkflowSnapshotDto | null>;
   updateSnapshotStatus(
     snapshotId: string,
     status: WorkflowStatusValue,
-    completedAt: Date | null
+    completedAt: Date | null,
+    userId?: string
   ): Promise<WorkflowSnapshotDto | null>;
   findWorkflows(filters?: {
+    userId?: string;
     status?: WorkflowStatusValue;
     repositoryFullName?: string;
   }): Promise<WorkflowDto[]>;
@@ -113,41 +117,53 @@ export function createWorkflowRepository(
 ): WorkflowRepository {
   return {
     async createWorkflowAndSnapshot(input) {
-      const created = await prisma.$transaction(async (tx) => {
-        const workflow = await tx.workflow.create({
-          data: {
-            name: input.workflowName,
-            status: "ACTIVE",
-            branch: input.branch,
-            repositoryId: input.repositoryId,
-            flagsmithProjectId: input.flagsmithProjectId,
-            flagsmithEnvironmentId: input.flagsmithEnvId,
+      const created = await prisma.workflow.create({
+        data: {
+          ...(input.userId ? { userId: input.userId } : {}),
+          name: input.workflowName,
+          status: "ACTIVE",
+          branch: input.branch,
+          repositoryId: input.repositoryId,
+          flagsmithProjectId: input.flagsmithProjectId,
+          flagsmithEnvironmentId: input.flagsmithEnvId,
+          snapshots: {
+            create: {
+              ...(input.userId ? { userId: input.userId } : {}),
+              repositoryId: input.repositoryId,
+              environmentId: input.environmentId,
+              flagsmithEnvId: input.flagsmithEnvId,
+              branch: input.branch,
+              commitSha: input.commitSha,
+              status: "ACTIVE",
+              flags: input.flags as unknown as Prisma.InputJsonValue,
+            },
           },
-        });
-
-        return tx.workflowSnapshot.create({
-          data: {
-            workflowId: workflow.id,
-            repositoryId: input.repositoryId,
-            environmentId: input.environmentId,
-            flagsmithEnvId: input.flagsmithEnvId,
-            branch: input.branch,
-            commitSha: input.commitSha,
-            status: "ACTIVE",
-            flags: input.flags as unknown as Prisma.InputJsonValue,
+        },
+        include: {
+          repository: true,
+          snapshots: {
+            orderBy: { createdAt: "desc" },
+            take: 1,
+            include: {
+              workflow: true,
+              repository: true,
+            },
           },
-          include: {
-            workflow: true,
-            repository: true,
-          },
-        });
+        },
       });
 
-      return formatSnapshotRecord(created);
+      const snapshot = created.snapshots[0];
+      if (!snapshot) {
+        throw new Error("Failed to create workflow snapshot");
+      }
+      return formatSnapshotRecord(snapshot);
     },
 
     async findSnapshots(filters = {}) {
       const where: Prisma.WorkflowSnapshotWhereInput = {};
+      if (filters.userId) {
+        where.userId = filters.userId;
+      }
       if (filters.status) {
         where.status = filters.status;
       }
@@ -173,9 +189,12 @@ export function createWorkflowRepository(
       return records.map(formatSnapshotRecord);
     },
 
-    async findSnapshotById(snapshotId) {
-      const record = await prisma.workflowSnapshot.findUnique({
-        where: { id: snapshotId },
+    async findSnapshotById(snapshotId, userId) {
+      const record = await prisma.workflowSnapshot.findFirst({
+        where: {
+          id: snapshotId,
+          ...(userId ? { userId } : {}),
+        },
         include: {
           workflow: true,
           repository: true,
@@ -184,29 +203,35 @@ export function createWorkflowRepository(
       return record ? formatSnapshotRecord(record) : null;
     },
 
-    async updateSnapshotStatus(snapshotId, status, completedAt) {
-      const existing = await prisma.workflowSnapshot.findUnique({
-        where: { id: snapshotId },
+    async updateSnapshotStatus(snapshotId, status, completedAt, userId) {
+      const existing = await prisma.workflowSnapshot.findFirst({
+        where: {
+          id: snapshotId,
+          ...(userId ? { userId } : {}),
+        },
         select: { id: true, workflowId: true },
       });
       if (!existing) {
         return null;
       }
 
-      const updated = await prisma.$transaction(async (tx) => {
-        await tx.workflow.update({
+      await prisma.$transaction([
+        prisma.workflow.update({
           where: { id: existing.workflowId },
           data: { status, completedAt },
-        });
-
-        return tx.workflowSnapshot.update({
+        }),
+        prisma.workflowSnapshot.update({
           where: { id: snapshotId },
           data: { status, completedAt },
-          include: {
-            workflow: true,
-            repository: true,
-          },
-        });
+        }),
+      ]);
+
+      const updated = await prisma.workflowSnapshot.findUniqueOrThrow({
+        where: { id: snapshotId },
+        include: {
+          workflow: true,
+          repository: true,
+        },
       });
 
       return formatSnapshotRecord(updated);
@@ -214,6 +239,9 @@ export function createWorkflowRepository(
 
     async findWorkflows(filters = {}) {
       const where: Prisma.WorkflowWhereInput = {};
+      if (filters.userId) {
+        where.userId = filters.userId;
+      }
       if (filters.status) {
         where.status = filters.status;
       }

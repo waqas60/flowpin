@@ -26,18 +26,30 @@ export async function connectDatabase(
 ): Promise<PrismaClient> {
   getDatabaseConfig(env);
 
-  try {
-    await client.$connect();
-    await client.$queryRaw`SELECT 1`;
-    databaseConnected = true;
-    return client;
-  } catch {
-    databaseConnected = false;
-    throw new DatabaseError(
-      "Failed to connect to PostgreSQL database",
-      "DATABASE_CONNECTION_FAILED"
-    );
+  const maxAttempts = env.NODE_ENV === "test" ? 1 : 2;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      await client.$connect();
+      await client.$queryRaw`SELECT 1`;
+      databaseConnected = true;
+      return client;
+    } catch {
+      databaseConnected = false;
+      if (attempt < maxAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        continue;
+      }
+      throw new DatabaseError(
+        "Failed to connect to PostgreSQL database",
+        "DATABASE_CONNECTION_FAILED"
+      );
+    }
   }
+
+  throw new DatabaseError(
+    "Failed to connect to PostgreSQL database",
+    "DATABASE_CONNECTION_FAILED"
+  );
 }
 
 export async function disconnectDatabase(

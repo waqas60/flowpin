@@ -216,3 +216,56 @@ export function getGitHubWebhookSecret(env: NodeJS.ProcessEnv = process.env): st
   }
   return parsed.data.GITHUB_WEBHOOK_SECRET;
 }
+
+export interface GitHubOAuthConfig {
+  clientId: string;
+  clientSecret: string;
+  callbackUrl: string;
+  frontendUrl: string;
+}
+
+const githubOAuthEnvSchema = z.object({
+  GITHUB_CLIENT_ID: z
+    .string()
+    .trim()
+    .min(1, "Missing required environment variable: GITHUB_CLIENT_ID"),
+  GITHUB_CLIENT_SECRET: z
+    .string()
+    .trim()
+    .min(1, "Missing required environment variable: GITHUB_CLIENT_SECRET"),
+  GITHUB_OAUTH_CALLBACK_URL: z
+    .string()
+    .trim()
+    .url("GITHUB_OAUTH_CALLBACK_URL must be a valid URL")
+    .default("http://localhost:3000/api/integrations/github/callback"),
+  FRONTEND_URL: z
+    .string()
+    .trim()
+    .url("FRONTEND_URL must be a valid URL")
+    .default("http://localhost:5173"),
+});
+
+export function getGitHubOAuthConfig(
+  env: NodeJS.ProcessEnv = process.env
+): GitHubOAuthConfig {
+  const parsed = githubOAuthEnvSchema.safeParse({
+    GITHUB_CLIENT_ID: env.GITHUB_CLIENT_ID ?? "",
+    GITHUB_CLIENT_SECRET: env.GITHUB_CLIENT_SECRET ?? "",
+    GITHUB_OAUTH_CALLBACK_URL:
+      env.GITHUB_OAUTH_CALLBACK_URL ||
+      "http://localhost:3000/api/integrations/github/callback",
+    FRONTEND_URL: env.FRONTEND_URL || "http://localhost:5173",
+  });
+  if (!parsed.success) {
+    throw new ConfigurationError(
+      formatZodIssue(parsed.error),
+      "GITHUB_OAUTH_NOT_CONFIGURED"
+    );
+  }
+  return {
+    clientId: parsed.data.GITHUB_CLIENT_ID,
+    clientSecret: parsed.data.GITHUB_CLIENT_SECRET,
+    callbackUrl: parsed.data.GITHUB_OAUTH_CALLBACK_URL,
+    frontendUrl: parsed.data.FRONTEND_URL.replace(/\/+$/, ""),
+  };
+}

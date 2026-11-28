@@ -16,27 +16,57 @@ export interface FlagsmithRepository {
 export function createFlagsmithRepository(
   prisma: PrismaClient = getPrismaClient()
 ): FlagsmithRepository {
+  const buildFeatureUpsert = (projectId: number, feature: FlagsmithFeatureDto) => {
+    const initialVal =
+      feature.initialValue === null || feature.initialValue === undefined
+        ? null
+        : String(feature.initialValue);
+
+    return prisma.featureFlag.upsert({
+      where: { flagsmithFeatureId: feature.id },
+      update: {
+        flagsmithProjectId: feature.project ?? projectId,
+        name: feature.name,
+        description: feature.description,
+        type: feature.type ?? "STANDARD",
+        defaultEnabled: Boolean(feature.defaultEnabled),
+        initialValue: initialVal,
+        isArchived: Boolean(feature.isArchived),
+      },
+      create: {
+        flagsmithFeatureId: feature.id,
+        flagsmithProjectId: feature.project ?? projectId,
+        name: feature.name,
+        description: feature.description,
+        type: feature.type ?? "STANDARD",
+        defaultEnabled: Boolean(feature.defaultEnabled),
+        initialValue: initialVal,
+        isArchived: Boolean(feature.isArchived),
+      },
+    });
+  };
+
   return {
     async syncEnvironments(projectId, environments) {
-      const results: Environment[] = [];
-      for (const env of environments) {
-        const record = await prisma.environment.upsert({
-          where: { flagsmithEnvId: env.id },
-          update: {
-            flagsmithProjectId: env.project ?? projectId,
-            name: env.name,
-            description: env.description,
-          },
-          create: {
-            flagsmithEnvId: env.id,
-            flagsmithProjectId: env.project ?? projectId,
-            name: env.name,
-            description: env.description,
-          },
-        });
-        results.push(record);
-      }
-      return results;
+      if (environments.length === 0) return [];
+      return prisma.$transaction(
+        environments.map((env) =>
+          prisma.environment.upsert({
+            where: { flagsmithEnvId: env.id },
+            update: {
+              flagsmithProjectId: env.project ?? projectId,
+              name: env.name,
+              description: env.description,
+            },
+            create: {
+              flagsmithEnvId: env.id,
+              flagsmithProjectId: env.project ?? projectId,
+              name: env.name,
+              description: env.description,
+            },
+          })
+        )
+      );
     },
 
     async findEnvironmentByFlagsmithId(flagsmithEnvId) {
@@ -44,42 +74,14 @@ export function createFlagsmithRepository(
     },
 
     async syncFeatures(projectId, features) {
-      const results: FeatureFlag[] = [];
-      for (const feature of features) {
-        const record = await this.upsertFeature(projectId, feature);
-        results.push(record);
-      }
-      return results;
+      if (features.length === 0) return [];
+      return prisma.$transaction(
+        features.map((feature) => buildFeatureUpsert(projectId, feature))
+      );
     },
 
     async upsertFeature(projectId, feature) {
-      const initialVal =
-        feature.initialValue === null || feature.initialValue === undefined
-          ? null
-          : String(feature.initialValue);
-
-      return prisma.featureFlag.upsert({
-        where: { flagsmithFeatureId: feature.id },
-        update: {
-          flagsmithProjectId: feature.project ?? projectId,
-          name: feature.name,
-          description: feature.description,
-          type: feature.type ?? "STANDARD",
-          defaultEnabled: Boolean(feature.defaultEnabled),
-          initialValue: initialVal,
-          isArchived: Boolean(feature.isArchived),
-        },
-        create: {
-          flagsmithFeatureId: feature.id,
-          flagsmithProjectId: feature.project ?? projectId,
-          name: feature.name,
-          description: feature.description,
-          type: feature.type ?? "STANDARD",
-          defaultEnabled: Boolean(feature.defaultEnabled),
-          initialValue: initialVal,
-          isArchived: Boolean(feature.isArchived),
-        },
-      });
+      return buildFeatureUpsert(projectId, feature);
     },
 
     async findFeaturesByProject(projectId) {

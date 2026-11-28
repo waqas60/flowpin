@@ -1,6 +1,34 @@
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import type { Express } from "express";
+import type { AuthenticatedUser, AuthService } from "../../src/services/auth.service.js";
+
+export const TEST_AUTH_COOKIE = "flowpin_session=test-session-token";
+export const TEST_AUTH_HEADERS: Record<string, string> = {
+  cookie: TEST_AUTH_COOKIE,
+  "x-flowpin-csrf": "1",
+};
+
+export function createTestAuthService(
+  user: AuthenticatedUser = {
+    id: "test-user-1",
+    email: "test@flowpin.dev",
+    name: "Test User",
+  }
+): AuthService {
+  return {
+    async register() {
+      return { user, sessionToken: "test-session-token", expiresAt: new Date(Date.now() + 3600_000) };
+    },
+    async login() {
+      return { user, sessionToken: "test-session-token", expiresAt: new Date(Date.now() + 3600_000) };
+    },
+    async logout() {},
+    async authenticateSession(token) {
+      return token === "test-session-token" ? user : null;
+    },
+  };
+}
 
 export interface DispatchedResponse<T = Record<string, unknown>> {
   status: number;

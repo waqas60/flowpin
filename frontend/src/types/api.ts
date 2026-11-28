@@ -1,3 +1,27 @@
+export interface AuthUser {
+  id: string;
+  email: string;
+  name: string;
+}
+
+export interface GitHubConnectionStatus {
+  connected: boolean;
+  githubLogin: string | null;
+  avatarUrl: string | null;
+  scope: string | null;
+  status: string;
+  lastSyncedAt: string | null;
+}
+
+export interface FlagsmithConnectionStatus {
+  connected: boolean;
+  apiUrl: string | null;
+  projectId: number | null;
+  projectName: string | null;
+  status: string;
+  lastSyncedAt: string | null;
+}
+
 export interface ApiErrorPayload {
   code: string;
   message: string;
@@ -118,6 +142,7 @@ export interface ScanSummary {
   filesScanned: number;
   filesSkipped: number;
   truncated: boolean;
+  errorMessage: string | null;
   totalReferences: number;
   matchedReferences: number;
   unmatchedReferences: number;

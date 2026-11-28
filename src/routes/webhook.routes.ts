@@ -1,13 +1,20 @@
-import { Router } from "express";
+import { Router, type RequestHandler } from "express";
 import { createWebhookController } from "../controllers/webhook.controller.js";
 import type { WebhookService } from "../services/webhook.service.js";
 
-export function createWebhookRouter(service: WebhookService): Router {
+export function createWebhookRouter(
+  service: WebhookService,
+  requireAuth?: RequestHandler
+): Router {
   const router = Router();
   const controller = createWebhookController(service);
 
   router.post("/github", controller.handleGitHubWebhook);
-  router.get("/github/deliveries", controller.listDeliveries);
+  if (requireAuth) {
+    router.get("/github/deliveries", requireAuth, controller.listDeliveries);
+  } else {
+    router.get("/github/deliveries", controller.listDeliveries);
+  }
 
   return router;
 }

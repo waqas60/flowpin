@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 540" width="1120" height="540">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155" />
+    </marker>
+  </defs>
+  <rect width="1120" height="540" fill="#ffffff" />
+
+  <!-- External Boundary -->
+  <rect x="820" y="30" width="275" height="350" rx="14" fill="#fafafa" stroke="#94a3b8" stroke-dasharray="6 6" stroke-width="1.5" />
+  <text x="840" y="54" font-family="Segoe UI, sans-serif" font-size="13" font-weight="600" fill="#64748b">EXTERNAL SERVICES</text>
+
+  <!-- Developer -->
+  <rect x="30" y="190" width="140" height="72" rx="10" fill="#e2e8f0" stroke="#1e293b" stroke-width="2" />
+  <text x="100" y="232" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="15" font-weight="600" fill="#0f172a">Developer</text>
+
+  <!-- Frontend -->
+  <rect x="230" y="180" width="190" height="92" rx="10" fill="#dbeafe" stroke="#1d4ed8" stroke-width="2" />
+  <text x="325" y="220" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="15" font-weight="600" fill="#1e3a8a">React + Vite</text>
+  <text x="325" y="242" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="13" fill="#1e40af">Dashboard (TS)</text>
+
+  <!-- Backend API -->
+  <rect x="490" y="80" width="270" height="295" rx="12" fill="#ccfbf1" stroke="#0f766e" stroke-width="2" />
+  <text x="625" y="108" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="15" font-weight="700" fill="#134e4a">Express + TypeScript API</text>
+
+  <rect x="515" y="130" width="220" height="56" rx="8" fill="#ffffff" stroke="#0f766e" stroke-width="1.5" />
+  <text x="625" y="163" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="14" font-weight="600" fill="#0f172a">Source-Code Scanner</text>
+
+  <rect x="515" y="202" width="220" height="56" rx="8" fill="#ffffff" stroke="#0f766e" stroke-width="1.5" />
+  <text x="625" y="235" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="14" font-weight="600" fill="#0f172a">Dependency Impact Analyzer</text>
+
+  <rect x="515" y="274" width="220" height="56" rx="8" fill="#ffffff" stroke="#0f766e" stroke-width="1.5" />
+  <text x="625" y="307" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="14" font-weight="600" fill="#0f172a">Workflows, Snapshots &amp; Webhooks</text>
+
+  <!-- PostgreSQL -->
+  <rect x="505" y="435" width="240" height="76" rx="10" fill="#e0e7ff" stroke="#4338ca" stroke-width="2" />
+  <text x="625" y="469" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="15" font-weight="600" fill="#312e81">PostgreSQL + Prisma ORM</text>
+  <text x="625" y="490" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="12" fill="#3730a3">Workflows, Snapshots, Scans, Webhooks</text>
+
+  <!-- GitHub -->
+  <rect x="848" y="80" width="224" height="114" rx="10" fill="#f1f5f9" stroke="#334155" stroke-width="2" />
+  <text x="960" y="114" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="15" font-weight="600" fill="#0f172a">GitHub Repository</text>
+  <text x="960" y="136" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="12" fill="#334155">GitHub App / Octokit API</text>
+  <text x="960" y="156" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="12" fill="#334155">Source Tree &amp; Signed Webhooks</text>
+
+  <!-- Flagsmith -->
+  <rect x="848" y="245" width="224" height="96" rx="10" fill="#f3e8ff" stroke="#7e22ce" stroke-width="2" />
+  <text x="960" y="284" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="15" font-weight="600" fill="#581c87">Flagsmith</text>
+  <text x="960" y="306" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="12" fill="#6b21a8">Management API (Projects &amp; States)</text>
+
+  <!-- Arrows -->
+  <line x1="170" y1="226" x2="225" y2="226" stroke="#334155" stroke-width="2" marker-end="url(#arrow)" />
+  <line x1="420" y1="226" x2="485" y2="226" stroke="#334155" stroke-width="2" marker-end="url(#arrow)" />
+  <text x="453" y="216" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="11" fill="#475569">REST / JSON</text>
+
+  <line x1="625" y1="375" x2="625" y2="430" stroke="#334155" stroke-width="2" marker-end="url(#arrow)" />
+  <text x="678" y="407" font-family="Segoe UI, sans-serif" font-size="11" fill="#475569">Prisma Queries</text>
+
+  <line x1="760" y1="125" x2="843" y2="125" stroke="#334155" stroke-width="2" marker-end="url(#arrow)" />
+  <text x="802" y="116" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="11" fill="#475569">Octokit</text>
+
+  <line x1="848" y1="165" x2="765" y2="165" stroke="#334155" stroke-width="2" marker-end="url(#arrow)" />
+  <text x="806" y="182" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="11" fill="#475569">HMAC Push</text>
+
+  <line x1="760" y1="295" x2="843" y2="295" stroke="#334155" stroke-width="2" marker-end="url(#arrow)" />
+  <text x="802" y="285" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="11" fill="#475569">Api-Key</text>
+</svg>

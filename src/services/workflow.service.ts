@@ -23,23 +23,26 @@ export interface WorkflowContextDto {
 }
 
 export interface WorkflowService {
-  getWorkflowContext(target?: GitHubTargetInput): Promise<WorkflowContextDto>;
+  getWorkflowContext(target?: GitHubTargetInput, userId?: string): Promise<WorkflowContextDto>;
   startWorkflowSnapshot(
-    input: StartWorkflowSnapshotInput
+    input: StartWorkflowSnapshotInput,
+    userId?: string
   ): Promise<WorkflowSnapshotDto>;
   listWorkflowSnapshots(
     filters?: SnapshotListFilters
   ): Promise<WorkflowSnapshotDto[]>;
   listWorkflows(filters?: {
+    userId?: string;
     status?: WorkflowStatusValue;
     repositoryFullName?: string;
   }): Promise<WorkflowDto[]>;
-  getWorkflowSnapshot(snapshotId: string): Promise<WorkflowSnapshotDto>;
+  getWorkflowSnapshot(snapshotId: string, userId?: string): Promise<WorkflowSnapshotDto>;
   updateWorkflowSnapshotStatus(
     snapshotId: string,
-    status: WorkflowStatusValue
+    status: WorkflowStatusValue,
+    userId?: string
   ): Promise<WorkflowSnapshotDto>;
-  completeWorkflowSnapshot(snapshotId: string): Promise<WorkflowSnapshotDto>;
+  completeWorkflowSnapshot(snapshotId: string, userId?: string): Promise<WorkflowSnapshotDto>;
 }
 
 export function createWorkflowService({
@@ -56,24 +59,36 @@ export function createWorkflowService({
   flagsmithRepository?: FlagsmithRepository | null;
 }): WorkflowService {
   return {
-    async getWorkflowContext(target = {}) {
+    async getWorkflowContext(target = {}, userId) {
+      const gh = userId && githubService.forUser
+        ? await githubService.forUser(userId)
+        : githubService;
+      const fs = userId && flagsmithService.forUser
+        ? await flagsmithService.forUser(userId)
+        : flagsmithService;
       const [flagsmith, repository] = await Promise.all([
-        flagsmithService.getFlagsmithOverview(),
-        githubService.getRepositorySummary(target),
+        fs.getFlagsmithOverview(),
+        gh.getRepositorySummary(target),
       ]);
 
       return { flagsmith, repository };
     },
 
-    async startWorkflowSnapshot(input) {
+    async startWorkflowSnapshot(input, userId) {
+      const gh = userId && githubService.forUser
+        ? await githubService.forUser(userId)
+        : githubService;
+      const fs = userId && flagsmithService.forUser
+        ? await flagsmithService.forUser(userId)
+        : flagsmithService;
       const [repositorySummary, features, states] = await Promise.all([
-        githubService.getRepositorySummary({
+        gh.getRepositorySummary({
           owner: input.owner,
           repo: input.repo,
           branch: input.branch,
         }),
-        flagsmithService.getFeatures(),
-        flagsmithService.getEnvironmentFeatureStates(input.environmentId),
+        fs.getFeatures(),
+        fs.getEnvironmentFeatureStates(input.environmentId),
       ]);
 
       if (
@@ -119,6 +134,7 @@ export function createWorkflowService({
       const projectId = features[0]?.project ?? null;
 
       return workflowRepository.createWorkflowAndSnapshot({
+        ...(userId ? { userId } : {}),
         workflowName: (input.workflowName ?? "default-workflow").trim(),
         repositoryId: persistedRepo.id,
         environmentId: persistedEnv?.id ?? null,
@@ -138,8 +154,8 @@ export function createWorkflowService({
       return workflowRepository.findWorkflows(filters);
     },
 
-    async getWorkflowSnapshot(snapshotId) {
-      const snapshot = await workflowRepository.findSnapshotById(snapshotId);
+    async getWorkflowSnapshot(snapshotId, userId) {
+      const snapshot = await workflowRepository.findSnapshotById(snapshotId, userId);
       if (!snapshot) {
         throw new NotFoundError(
           `Workflow snapshot ${snapshotId} was not found`,
@@ -149,8 +165,8 @@ export function createWorkflowService({
       return snapshot;
     },
 
-    async updateWorkflowSnapshotStatus(snapshotId, status) {
-      const existing = await this.getWorkflowSnapshot(snapshotId);
+    async updateWorkflowSnapshotStatus(snapshotId, status, userId) {
+      const existing = await this.getWorkflowSnapshot(snapshotId, userId);
       const completedAt =
         status === "COMPLETED"
           ? existing.completedAt
@@ -161,7 +177,8 @@ export function createWorkflowService({
       const updated = await workflowRepository.updateSnapshotStatus(
         snapshotId,
         status,
-        completedAt
+        completedAt,
+        userId
       );
       if (!updated) {
         throw new NotFoundError(
@@ -172,8 +189,8 @@ export function createWorkflowService({
       return updated;
     },
 
-    async completeWorkflowSnapshot(snapshotId) {
-      return this.updateWorkflowSnapshotStatus(snapshotId, "COMPLETED");
+    async completeWorkflowSnapshot(snapshotId, userId) {
+      return this.updateWorkflowSnapshotStatus(snapshotId, "COMPLETED", userId);
     },
   };
 }

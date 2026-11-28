@@ -1,5 +1,6 @@
 import type {
   DependencyEdge,
+  Prisma,
   PrismaClient,
   Repository,
   Scan,
@@ -9,6 +10,7 @@ import { getPrismaClient } from "../config/database.js";
 import type { ScanDetailDto, ScanSummaryDto } from "../types/scan.js";
 
 export interface CreateScanInput {
+  userId?: string;
   repositoryId: number;
   branch: string;
   commitSha: string;
@@ -39,8 +41,12 @@ export interface ScanRepository {
   createScan(input: CreateScanInput): Promise<Scan>;
   completeScan(input: SaveScanOutcomeInput): Promise<ScanDetailDto>;
   failScan(scanId: string, errorMessage: string): Promise<void>;
-  findAllScans(repositoryFullName?: string): Promise<ScanSummaryDto[]>;
-  findScanById(scanId: string): Promise<ScanDetailDto | null>;
+  findByRepoAndCommit(repositoryId: number, commitSha: string): Promise<Scan | null>;
+  findAllScans(
+    repositoryFullName?: string,
+    pagination?: { limit?: number; offset?: number; userId?: string }
+  ): Promise<ScanSummaryDto[]>;
+  findScanById(scanId: string, userId?: string): Promise<ScanDetailDto | null>;
 }
 
 type ScanWithCounts = Scan & {
@@ -105,6 +111,7 @@ export function createScanRepository(
     async createScan(input) {
       return prisma.scan.create({
         data: {
+          ...(input.userId ? { userId: input.userId } : {}),
           repositoryId: input.repositoryId,
           branch: input.branch,
           commitSha: input.commitSha,
@@ -114,9 +121,11 @@ export function createScanRepository(
     },
 
     async completeScan(input) {
-      const updated = await prisma.$transaction(async (tx) => {
-        if (input.results.length > 0) {
-          await tx.scanResult.createMany({
+      const ops: Prisma.PrismaPromise<unknown>[] = [];
+
+      if (input.results.length > 0) {
+        ops.push(
+          prisma.scanResult.createMany({
             data: input.results.map((r) => ({
               scanId: input.scanId,
               featureFlagId: r.featureFlagId,
@@ -127,21 +136,25 @@ export function createScanRepository(
               snippet: r.snippet,
               matched: r.matched,
             })),
-          });
-        }
+          })
+        );
+      }
 
-        if (input.dependencies.length > 0) {
-          await tx.dependencyEdge.createMany({
+      if (input.dependencies.length > 0) {
+        ops.push(
+          prisma.dependencyEdge.createMany({
             data: input.dependencies.map((d) => ({
               scanId: input.scanId,
               sourceFile: d.sourceFile,
               targetFile: d.targetFile,
               importType: d.importType,
             })),
-          });
-        }
+          })
+        );
+      }
 
-        return tx.scan.update({
+      ops.push(
+        prisma.scan.update({
           where: { id: input.scanId },
           data: {
             status: "COMPLETED",
@@ -150,12 +163,18 @@ export function createScanRepository(
             truncated: input.truncated,
             completedAt: new Date(),
           },
-          include: {
-            repository: true,
-            results: { orderBy: [{ filePath: "asc" }, { lineNumber: "asc" }] },
-            dependencies: { orderBy: [{ sourceFile: "asc" }, { targetFile: "asc" }] },
-          },
-        });
+        })
+      );
+
+      await prisma.$transaction(ops);
+
+      const updated = await prisma.scan.findUniqueOrThrow({
+        where: { id: input.scanId },
+        include: {
+          repository: true,
+          results: { orderBy: [{ filePath: "asc" }, { lineNumber: "asc" }] },
+          dependencies: { orderBy: [{ sourceFile: "asc" }, { targetFile: "asc" }] },
+        },
       });
 
       return formatScanDetail(updated);
@@ -172,24 +191,44 @@ export function createScanRepository(
       });
     },
 
-    async findAllScans(repositoryFullName) {
+    async findByRepoAndCommit(repositoryId, commitSha) {
+      return prisma.scan.findFirst({
+        where: { repositoryId, commitSha },
+      });
+    },
+
+    async findAllScans(repositoryFullName, pagination = {}) {
+      const take = Math.min(Math.max(pagination.limit ?? 50, 1), 100);
+      const skip = Math.max(pagination.offset ?? 0, 0);
+
+      const where: Prisma.ScanWhereInput = {};
+      if (pagination.userId) {
+        where.userId = pagination.userId;
+      }
+      if (repositoryFullName) {
+        where.repository = { fullName: repositoryFullName };
+      }
+
       const records = await prisma.scan.findMany({
-        where: repositoryFullName
-          ? { repository: { fullName: repositoryFullName } }
-          : undefined,
+        where: Object.keys(where).length > 0 ? where : undefined,
         include: {
           repository: true,
           results: { select: { matched: true } },
         },
         orderBy: { createdAt: "desc" },
+        take,
+        skip,
       });
 
       return records.map(formatScanSummary);
     },
 
-    async findScanById(scanId) {
-      const record = await prisma.scan.findUnique({
-        where: { id: scanId },
+    async findScanById(scanId, userId) {
+      const record = await prisma.scan.findFirst({
+        where: {
+          id: scanId,
+          ...(userId ? { userId } : {}),
+        },
         include: {
           repository: true,
           results: { orderBy: [{ filePath: "asc" }, { lineNumber: "asc" }] },

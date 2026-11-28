@@ -1,4 +1,5 @@
-import type { NextFunction, Request, Response } from "express";
+import type { NextFunction, Response } from "express";
+import type { AuthenticatedRequest } from "../middlewares/auth.middleware.js";
 import type { WorkflowService } from "../services/workflow.service.js";
 import type {
   StartWorkflowSnapshotInput,
@@ -7,13 +8,16 @@ import type {
 
 export function createWorkflowController(service: WorkflowService) {
   return {
-    async getContext(req: Request, res: Response, next: NextFunction): Promise<void> {
+    async getContext(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
       try {
-        const context = await service.getWorkflowContext({
-          owner: req.query.owner as string | undefined,
-          repo: req.query.repo as string | undefined,
-          branch: req.query.branch as string | undefined,
-        });
+        const context = await service.getWorkflowContext(
+          {
+            owner: req.query.owner as string | undefined,
+            repo: req.query.repo as string | undefined,
+            branch: req.query.branch as string | undefined,
+          },
+          req.user?.id
+        );
         res.status(200).json({ success: true, data: context });
       } catch (error) {
         next(error);
@@ -21,13 +25,14 @@ export function createWorkflowController(service: WorkflowService) {
     },
 
     async startSnapshot(
-      req: Request,
+      req: AuthenticatedRequest,
       res: Response,
       next: NextFunction
     ): Promise<void> {
       try {
         const snapshot = await service.startWorkflowSnapshot(
-          req.body as StartWorkflowSnapshotInput
+          req.body as StartWorkflowSnapshotInput,
+          req.user?.id
         );
         res.status(201).json({ success: true, data: snapshot });
       } catch (error) {
@@ -36,12 +41,13 @@ export function createWorkflowController(service: WorkflowService) {
     },
 
     async listSnapshots(
-      req: Request,
+      req: AuthenticatedRequest,
       res: Response,
       next: NextFunction
     ): Promise<void> {
       try {
         const snapshots = await service.listWorkflowSnapshots({
+          userId: req.user?.id,
           status: req.query.status as WorkflowStatusValue | undefined,
           repositoryFullName: req.query.repo as string | undefined,
           branch: req.query.branch as string | undefined,
@@ -54,12 +60,13 @@ export function createWorkflowController(service: WorkflowService) {
     },
 
     async listWorkflows(
-      req: Request,
+      req: AuthenticatedRequest,
       res: Response,
       next: NextFunction
     ): Promise<void> {
       try {
         const workflows = await service.listWorkflows({
+          userId: req.user?.id,
           status: req.query.status as WorkflowStatusValue | undefined,
           repositoryFullName: req.query.repo as string | undefined,
         });
@@ -69,10 +76,11 @@ export function createWorkflowController(service: WorkflowService) {
       }
     },
 
-    async getSnapshot(req: Request, res: Response, next: NextFunction): Promise<void> {
+    async getSnapshot(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
       try {
         const snapshot = await service.getWorkflowSnapshot(
-          String(req.params.snapshotId)
+          String(req.params.snapshotId),
+          req.user?.id
         );
         res.status(200).json({ success: true, data: snapshot });
       } catch (error) {
@@ -81,7 +89,7 @@ export function createWorkflowController(service: WorkflowService) {
     },
 
     async updateSnapshotStatus(
-      req: Request,
+      req: AuthenticatedRequest,
       res: Response,
       next: NextFunction
     ): Promise<void> {
@@ -89,7 +97,8 @@ export function createWorkflowController(service: WorkflowService) {
         const body = req.body as { status: WorkflowStatusValue };
         const snapshot = await service.updateWorkflowSnapshotStatus(
           String(req.params.snapshotId),
-          body.status
+          body.status,
+          req.user?.id
         );
         res.status(200).json({ success: true, data: snapshot });
       } catch (error) {
@@ -98,13 +107,14 @@ export function createWorkflowController(service: WorkflowService) {
     },
 
     async completeSnapshot(
-      req: Request,
+      req: AuthenticatedRequest,
       res: Response,
       next: NextFunction
     ): Promise<void> {
       try {
         const snapshot = await service.completeWorkflowSnapshot(
-          String(req.params.snapshotId)
+          String(req.params.snapshotId),
+          req.user?.id
         );
         res.status(200).json({ success: true, data: snapshot });
       } catch (error) {
