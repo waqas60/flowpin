@@ -1,3 +1,6 @@
 node_modules
 .env
 keys/
+playwright-report/
+test-results/
+debug.log
