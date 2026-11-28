@@ -12,6 +12,7 @@ import type {
 import {
   extractFeatureFlagReferences,
   extractImportEdges,
+  isBinaryContent,
   isSupportedSourceFile,
   MAX_FILES_TO_SCAN,
   MAX_FILE_SIZE_BYTES,
@@ -112,21 +113,30 @@ export function createScannerService({
         const filesToScan = eligibleFiles.slice(0, MAX_FILES_TO_SCAN);
         const filesSkipped = allBlobs.length - filesToScan.length;
 
+        let skippedUnreadableOrBinary = 0;
         const fileContents = new Map<string, string>();
         for (let i = 0; i < filesToScan.length; i += FETCH_BATCH_SIZE) {
           const batch = filesToScan.slice(i, i + FETCH_BATCH_SIZE);
           const loaded = await Promise.all(
-            batch.map(async (entry) => ({
-              path: entry.path,
-              content: await client.getFileContent({
-                owner: repoSummary.owner,
-                repo: repoSummary.name,
-                path: entry.path,
-                ref: repoSummary.latestCommitSha as string,
-              }),
-            }))
+            batch.map(async (entry) => {
+              try {
+                const content = await client.getFileContent({
+                  owner: repoSummary.owner,
+                  repo: repoSummary.name,
+                  path: entry.path,
+                  ref: repoSummary.latestCommitSha as string,
+                });
+                return { path: entry.path, content };
+              } catch {
+                return { path: entry.path, content: null };
+              }
+            })
           );
           for (const item of loaded) {
+            if (item.content === null || isBinaryContent(item.content)) {
+              skippedUnreadableOrBinary += 1;
+              continue;
+            }
             fileContents.set(item.path, item.content);
           }
         }
@@ -149,7 +159,7 @@ export function createScannerService({
         }> = [];
 
         for (const [filePath, content] of fileContents.entries()) {
-          const refs = extractFeatureFlagReferences(content);
+          const refs = extractFeatureFlagReferences(content, filePath);
           for (const ref of refs) {
             const matchedFlagId = knownFlags.get(ref.flagName) ?? null;
             results.push({
@@ -171,8 +181,8 @@ export function createScannerService({
 
         return await scanRepository.completeScan({
           scanId: scan.id,
-          filesScanned: filesToScan.length,
-          filesSkipped,
+          filesScanned: fileContents.size,
+          filesSkipped: filesSkipped + skippedUnreadableOrBinary,
           truncated,
           results,
           dependencies,

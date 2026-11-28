@@ -250,6 +250,7 @@ describe("Scanner & dependency impact API routes", () => {
         return detail;
       },
       async failScan() {},
+      async findByRepoAndCommit() { return null; },
       async findAllScans() {
         return Array.from(scans.values());
       },

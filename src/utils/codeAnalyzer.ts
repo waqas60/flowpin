@@ -21,10 +21,14 @@ const IGNORED_SEGMENTS = new Set([
   "playwright-report",
   "test-results",
   "__pycache__",
+  "__tests__",
   ".venv",
   "venv",
   "vendor",
 ]);
+
+const TEST_FILE_PATTERN =
+  /(?:\.(?:test|spec)\.(?:ts|tsx|js|jsx|mjs|cjs|py)|(?:^|\/)test_[^/]+\.py|(?:^|\/)[^/]+_test\.py)$/i;
 
 export const MAX_FILES_TO_SCAN = 100;
 export const MAX_FILE_SIZE_BYTES = 200 * 1024;
@@ -48,11 +52,109 @@ export function isSupportedSourceFile(filePath: string): boolean {
   if (segments.some((segment) => IGNORED_SEGMENTS.has(segment))) {
     return false;
   }
-  if (normalized.endsWith(".min.js") || normalized.endsWith(".d.ts")) {
+  if (
+    normalized.endsWith(".min.js") ||
+    normalized.endsWith(".d.ts") ||
+    TEST_FILE_PATTERN.test(normalized)
+  ) {
     return false;
   }
   const ext = path.posix.extname(normalized).toLowerCase();
   return SUPPORTED_SOURCE_EXTENSIONS.has(ext);
+}
+
+/**
+ * Removes single-line and multiline comments while preserving exact line numbers
+ * and keeping string literal contents intact.
+ */
+export function stripCommentsPreservingLines(
+  content: string,
+  isPython = false
+): string {
+  let out = "";
+  let i = 0;
+  const len = content.length;
+
+  let quote: string | null = null;
+  let inLineComment = false;
+  let inBlockComment = false;
+
+  while (i < len) {
+    const ch = content[i] ?? "";
+    const next = content[i + 1] ?? "";
+
+    if (inLineComment) {
+      if (ch === "\n") {
+        inLineComment = false;
+        out += "\n";
+      } else if (ch === "\r") {
+        out += "\r";
+      }
+      i += 1;
+      continue;
+    }
+
+    if (inBlockComment) {
+      if (ch === "*" && next === "/") {
+        inBlockComment = false;
+        out += "  ";
+        i += 2;
+      } else if (ch === "\n" || ch === "\r") {
+        out += ch;
+        i += 1;
+      } else {
+        out += " ";
+        i += 1;
+      }
+      continue;
+    }
+
+    if (quote) {
+      out += ch;
+      if (ch === "\\" && i + 1 < len) {
+        out += next;
+        i += 2;
+        continue;
+      }
+      if (ch === quote) {
+        quote = null;
+      }
+      i += 1;
+      continue;
+    }
+
+    if (ch === '"' || ch === "'" || (!isPython && ch === "`")) {
+      quote = ch;
+      out += ch;
+      i += 1;
+      continue;
+    }
+
+    if (isPython) {
+      if (ch === "#") {
+        inLineComment = true;
+        i += 1;
+        continue;
+      }
+    } else {
+      if (ch === "/" && next === "/") {
+        inLineComment = true;
+        i += 2;
+        continue;
+      }
+      if (ch === "/" && next === "*") {
+        inBlockComment = true;
+        out += "  ";
+        i += 2;
+        continue;
+      }
+    }
+
+    out += ch;
+    i += 1;
+  }
+
+  return out;
 }
 
 interface PatternRule {
@@ -64,25 +166,25 @@ interface PatternRule {
 const FLAG_PATTERNS: PatternRule[] = [
   {
     label: "flagsmith.hasFeature",
-    regex: /\bflagsmith\.hasFeature\(\s*["'`]([A-Za-z0-9_.-]+)["'`]\s*\)/g,
-    groupIndex: 1,
+    regex: /\bflagsmith\.hasFeature\(\s*(["'`])([A-Za-z0-9_.-]+)\1\s*\)/g,
+    groupIndex: 2,
   },
   {
     label: "flagsmith.getValue",
-    regex: /\bflagsmith\.get(?:Feature)?Value\(\s*["'`]([A-Za-z0-9_.-]+)["'`]/g,
-    groupIndex: 1,
+    regex: /\bflagsmith\.get(?:Feature)?Value\(\s*(["'`])([A-Za-z0-9_.-]+)\1/g,
+    groupIndex: 2,
   },
   {
     label: "featureFlagHelper",
     regex:
-      /\b(?:hasFeature|isFeatureEnabled|getFeatureValue|checkFeature|getFlag)\(\s*["'`]([A-Za-z0-9_.-]+)["'`]/g,
-    groupIndex: 1,
+      /\b(?:hasFeature|isFeatureEnabled|getFeatureValue|checkFeature|getFlag)\(\s*(["'`])([A-Za-z0-9_.-]+)\1/g,
+    groupIndex: 2,
   },
   {
     label: "pythonFlagsmith",
     regex:
-      /\b(?:has_feature|is_feature_enabled|get_feature_value)\(\s*["']([A-Za-z0-9_.-]+)["']/g,
-    groupIndex: 1,
+      /\b(?:has_feature|is_feature_enabled|get_feature_value)\(\s*(["'])([A-Za-z0-9_.-]+)\1/g,
+    groupIndex: 2,
   },
   {
     label: "flagsPropertyAccess",
@@ -92,14 +194,19 @@ const FLAG_PATTERNS: PatternRule[] = [
 ];
 
 const USE_FLAGS_REGEX = /\buseFlags\(\s*\[([^\]]+)\]\s*\)/g;
-const STRING_LITERAL_REGEX = /["'`]([A-Za-z0-9_.-]+)["'`]/g;
+const STRING_LITERAL_REGEX = /(["'`])([A-Za-z0-9_.-]+)\1/g;
 
 /**
  * Extracts explicit feature flag invocation references from source file lines.
- * Uses pattern-based matching and does not perform full AST parsing.
+ * Uses pattern-based matching after stripping comments and does not perform full AST parsing.
  */
-export function extractFeatureFlagReferences(content: string): RawFlagReferenceMatch[] {
-  const lines = content.split(/\r?\n/);
+export function extractFeatureFlagReferences(
+  content: string,
+  filePath = ""
+): RawFlagReferenceMatch[] {
+  const isPython = filePath.toLowerCase().endsWith(".py");
+  const stripped = stripCommentsPreservingLines(content, isPython);
+  const lines = stripped.split(/\r?\n/);
   const matches: RawFlagReferenceMatch[] = [];
   const seenPerLine = new Set<string>();
 
@@ -107,7 +214,7 @@ export function extractFeatureFlagReferences(content: string): RawFlagReferenceM
     const line = lines[idx] ?? "";
     const lineNumber = idx + 1;
     const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("#")) {
+    if (!trimmed) {
       continue;
     }
 
@@ -134,7 +241,7 @@ export function extractFeatureFlagReferences(content: string): RawFlagReferenceM
       STRING_LITERAL_REGEX.lastIndex = 0;
       let strMatch: RegExpExecArray | null;
       while ((strMatch = STRING_LITERAL_REGEX.exec(listRaw)) !== null) {
-        const flagName = strMatch[1];
+        const flagName = strMatch[2];
         if (!flagName) continue;
         const dedupeKey = `${lineNumber}:${flagName}`;
         if (!seenPerLine.has(dedupeKey)) {
@@ -154,17 +261,56 @@ const DYNAMIC_IMPORT_REGEX = /\bimport\(\s*["'`]([^"'`]+)["'`]\s*\)/g;
 const COMMONJS_REQUIRE_REGEX = /\brequire\(\s*["'`]([^"'`]+)["'`]\s*\)/g;
 const PYTHON_RELATIVE_IMPORT_REGEX = /^\s*from\s+(\.+[A-Za-z0-9_.]*)\s+import\b/gm;
 
+export function isBinaryContent(content: string): boolean {
+  return content.includes("\u0000");
+}
+
+const DYNAMIC_FLAG_CALL_REGEX =
+  /\b(?:flagsmith\.(?:hasFeature|get(?:Feature)?Value)|hasFeature|isFeatureEnabled|getFeatureValue|checkFeature|getFlag|has_feature|is_feature_enabled|get_feature_value)\(\s*([^)"'`\n][^)\n]*)\)/g;
+
+/**
+ * Detects unsupported dynamic feature-flag expressions (e.g. variables or template strings)
+ * without inventing flag names.
+ */
+export function extractUnsupportedDynamicCalls(
+  content: string,
+  filePath = ""
+): Array<{ lineNumber: number; expression: string }> {
+  const isPython = filePath.toLowerCase().endsWith(".py");
+  const stripped = stripCommentsPreservingLines(content, isPython);
+  const lines = stripped.split(/\r?\n/);
+  const hits: Array<{ lineNumber: number; expression: string }> = [];
+
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const line = lines[idx] ?? "";
+    DYNAMIC_FLAG_CALL_REGEX.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = DYNAMIC_FLAG_CALL_REGEX.exec(line)) !== null) {
+      const expr = (match[1] ?? "").trim();
+      if (!expr) continue;
+      hits.push({ lineNumber: idx + 1, expression: expr.slice(0, 120) });
+    }
+  }
+
+  return hits;
+}
+
 function resolveRelativeTarget(
   sourceFile: string,
   specifier: string,
   availableFiles: Set<string>
 ): string | null {
-  if (!specifier.startsWith(".")) {
+  let rawResolved: string;
+  if (specifier.startsWith(".")) {
+    const sourceDir = path.posix.dirname(sourceFile);
+    rawResolved = path.posix.normalize(path.posix.join(sourceDir, specifier));
+  } else if (specifier.startsWith("@/")) {
+    const subPath = specifier.slice(2);
+    const aliasRoot = sourceFile.startsWith("frontend/") ? "frontend/src" : "src";
+    rawResolved = path.posix.normalize(path.posix.join(aliasRoot, subPath));
+  } else {
     return null;
   }
-
-  const sourceDir = path.posix.dirname(sourceFile);
-  const rawResolved = path.posix.normalize(path.posix.join(sourceDir, specifier));
 
   const candidates: string[] = [rawResolved];
 
@@ -232,6 +378,8 @@ export function extractImportEdges(
   content: string,
   availableFiles: Set<string>
 ): ExtractedImportEdge[] {
+  const isPython = sourceFile.toLowerCase().endsWith(".py");
+  const stripped = stripCommentsPreservingLines(content, isPython);
   const edges: ExtractedImportEdge[] = [];
   const seen = new Set<string>();
 
@@ -244,10 +392,10 @@ export function extractImportEdges(
     }
   }
 
-  if (sourceFile.endsWith(".py")) {
+  if (isPython) {
     PYTHON_RELATIVE_IMPORT_REGEX.lastIndex = 0;
     let pyMatch: RegExpExecArray | null;
-    while ((pyMatch = PYTHON_RELATIVE_IMPORT_REGEX.exec(content)) !== null) {
+    while ((pyMatch = PYTHON_RELATIVE_IMPORT_REGEX.exec(stripped)) !== null) {
       const mod = pyMatch[1];
       if (mod) {
         addEdge(
@@ -262,7 +410,7 @@ export function extractImportEdges(
   for (const regex of [JS_TS_IMPORT_REGEX, DYNAMIC_IMPORT_REGEX]) {
     regex.lastIndex = 0;
     let match: RegExpExecArray | null;
-    while ((match = regex.exec(content)) !== null) {
+    while ((match = regex.exec(stripped)) !== null) {
       const spec = match[1];
       if (spec) {
         addEdge(resolveRelativeTarget(sourceFile, spec, availableFiles), "es_import");
@@ -272,7 +420,7 @@ export function extractImportEdges(
 
   COMMONJS_REQUIRE_REGEX.lastIndex = 0;
   let reqMatch: RegExpExecArray | null;
-  while ((reqMatch = COMMONJS_REQUIRE_REGEX.exec(content)) !== null) {
+  while ((reqMatch = COMMONJS_REQUIRE_REGEX.exec(stripped)) !== null) {
     const spec = reqMatch[1];
     if (spec) {
       addEdge(

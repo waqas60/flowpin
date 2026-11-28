@@ -7,6 +7,8 @@ import type { ScanDetailDto } from "../src/types/scan.js";
 import {
   extractFeatureFlagReferences,
   extractImportEdges,
+  extractUnsupportedDynamicCalls,
+  isBinaryContent,
   isSupportedSourceFile,
   MAX_FILES_TO_SCAN,
   MAX_FILE_SIZE_BYTES,
@@ -30,6 +32,48 @@ function loadFixtureFiles(): Map<string, string> {
   return files;
 }
 
+describe("Self-test fixtures: File filtering & Comment handling", () => {
+  it("excludes automated test files, build outputs, and node_modules while keeping self-test fixtures", () => {
+    assert.equal(isSupportedSourceFile("tests/scanner-impact.test.ts"), false);
+    assert.equal(isSupportedSourceFile("tests/self-test-fixtures.test.ts"), false);
+    assert.equal(isSupportedSourceFile("tests/e2e/feature-flag.spec.js"), false);
+    assert.equal(isSupportedSourceFile("src/__tests__/helper.ts"), false);
+    assert.equal(isSupportedSourceFile("node_modules/pkg/index.js"), false);
+    assert.equal(isSupportedSourceFile("dist/src/server.js"), false);
+    assert.equal(isSupportedSourceFile("tests/fixtures/self-test/README.md"), false);
+
+    assert.equal(isSupportedSourceFile("tests/fixtures/self-test/dashboard/Dashboard.tsx"), true);
+    assert.equal(isSupportedSourceFile("tests/fixtures/self-test/utils/featureFlags.ts"), true);
+  });
+
+  it("ignores single-line and multiline comments while preserving exact line numbers", () => {
+    const source = [
+      "// flagsmith.hasFeature('ignored_line_comment')",
+      "/* flagsmith.hasFeature('ignored_inline_block') */",
+      "/*",
+      " * flagsmith.hasFeature('ignored_multiline_block')",
+      " * isFeatureEnabled('ignored_multiline_2')",
+      " */",
+      "const ok1 = flagsmith.hasFeature('real_flag_1'); // hasFeature('ignored_trailing')",
+      "const ok2 = hasFeature('real_flag_2') && getFeatureValue('real_flag_3');",
+      "const dyn = flagsmith.hasFeature(dynamicVar);",
+      "const empty = flagsmith.hasFeature('');",
+      "const url = 'https://example.com'; const ok3 = isFeatureEnabled('real_flag_4');",
+    ].join("\n");
+
+    const refs = extractFeatureFlagReferences(source, "sample.ts");
+    assert.deepEqual(
+      refs.map((r) => ({ flagName: r.flagName, lineNumber: r.lineNumber })),
+      [
+        { flagName: "real_flag_1", lineNumber: 7 },
+        { flagName: "real_flag_2", lineNumber: 8 },
+        { flagName: "real_flag_3", lineNumber: 8 },
+        { flagName: "real_flag_4", lineNumber: 11 },
+      ]
+    );
+  });
+});
+
 describe("Self-test fixtures: Feature Flag Scanner", () => {
   it("detects all 5 self-test flags across multiple files with accurate paths and line numbers", () => {
     const files = loadFixtureFiles();
@@ -37,7 +81,7 @@ describe("Self-test fixtures: Feature Flag Scanner", () => {
 
     const allRefs: Array<{ filePath: string; flagName: string; lineNumber: number; pattern: string }> = [];
     for (const [filePath, content] of files.entries()) {
-      for (const ref of extractFeatureFlagReferences(content)) {
+      for (const ref of extractFeatureFlagReferences(content, filePath)) {
         allRefs.push({
           filePath,
           flagName: ref.flagName,
@@ -53,7 +97,6 @@ describe("Self-test fixtures: Feature Flag Scanner", () => {
       ["beta_checkout", "new_dashboard", "new_payment_ui", "show_demo_btn", "unused_feature"]
     );
 
-    // Duplicate/multi-file occurrences of show_demo_btn and new_payment_ui
     const showDemoFiles = allRefs
       .filter((r) => r.flagName === "show_demo_btn")
       .map((r) => r.filePath)
@@ -69,7 +112,6 @@ describe("Self-test fixtures: Feature Flag Scanner", () => {
     assert.equal(demoBtnRef?.lineNumber, 4);
     assert.equal(demoBtnRef?.pattern, "flagsmith.hasFeature");
 
-    // Files without flags and commented/plain-string lines must not produce false positives
     const helperRefs = allRefs.filter(
       (r) =>
         r.filePath === "tests/fixtures/self-test/utils/helpers.ts" ||
@@ -77,18 +119,23 @@ describe("Self-test fixtures: Feature Flag Scanner", () => {
         r.filePath === "tests/fixtures/self-test/utils/featureFlags.ts"
     );
     assert.deepEqual(helperRefs, []);
-    assert.deepEqual(extractFeatureFlagReferences(""), []);
+    assert.deepEqual(extractFeatureFlagReferences("", "empty.ts"), []);
   });
 
-  it("enforces file count and size limits cleanly", () => {
+  it("enforces file count, size limits, binary detection, and unsupported dynamic call detection", () => {
     assert.equal(MAX_FILES_TO_SCAN, 100);
     assert.equal(MAX_FILE_SIZE_BYTES, 200 * 1024);
-    assert.equal(isSupportedSourceFile("tests/fixtures/self-test/README.md"), false);
+    assert.equal(isBinaryContent("normal text"), false);
+    assert.equal(isBinaryContent("binary\u0000data"), true);
+    assert.deepEqual(
+      extractUnsupportedDynamicCalls("const a = flagsmith.hasFeature(flagName);", "app.ts"),
+      [{ lineNumber: 1, expression: "flagName" }]
+    );
   });
 });
 
 describe("Self-test fixtures: Dependency Impact Analysis", () => {
-  it("computes direct vs inferred impact across Dashboard and Checkout imports and handles missing/circular edges", () => {
+  it("computes direct vs inferred impact across Dashboard and Checkout imports and handles missing/circular/alias edges", () => {
     const files = loadFixtureFiles();
     const available = new Set(files.keys());
 
@@ -97,7 +144,7 @@ describe("Self-test fixtures: Dependency Impact Analysis", () => {
     let id = 1;
 
     for (const [filePath, content] of files.entries()) {
-      for (const ref of extractFeatureFlagReferences(content)) {
+      for (const ref of extractFeatureFlagReferences(content, filePath)) {
         results.push({
           id: id++,
           flagName: ref.flagName,
@@ -156,12 +203,21 @@ describe("Self-test fixtures: Dependency Impact Analysis", () => {
     assert.equal(unusedImpact.matched, false);
     assert.deepEqual(unusedImpact.inferredImpactedFiles, []);
 
-    // Missing imports and circular imports must not crash or infinite-loop
-    const circularFiles = new Set(["a.ts", "b.ts"]);
+    // Resolves @/ alias when target exists in src/, ignores missing imports
+    const testFiles = new Set(["src/flags.ts", "src/a.ts", "b.ts", "c.ts"]);
     assert.deepEqual(
-      extractImportEdges("a.ts", 'import "./b"; import "./missing";', circularFiles),
-      [{ sourceFile: "a.ts", targetFile: "b.ts", importType: "es_import" }]
+      extractImportEdges(
+        "c.ts",
+        'import "./b"; import "@/flags"; import "@/missing_alias"; import "./missing";',
+        testFiles
+      ),
+      [
+        { sourceFile: "c.ts", targetFile: "b.ts", importType: "es_import" },
+        { sourceFile: "c.ts", targetFile: "src/flags.ts", importType: "es_import" },
+      ]
     );
+
+    // Multi-hop indirect impact (a.ts -> b.ts -> c.ts) & circular safety (a.ts <-> b.ts)
     const circularImpact = computeDependencyImpact({
       ...scanDetail,
       results: [
@@ -177,13 +233,20 @@ describe("Self-test fixtures: Dependency Impact Analysis", () => {
         },
       ],
       dependencies: [
-        { sourceFile: "a.ts", targetFile: "b.ts", importType: "es_import" },
         { sourceFile: "b.ts", targetFile: "a.ts", importType: "es_import" },
+        { sourceFile: "a.ts", targetFile: "b.ts", importType: "es_import" },
+        { sourceFile: "c.ts", targetFile: "b.ts", importType: "es_import" },
       ],
     });
     assert.deepEqual(
-      circularImpact.impacts[0]?.inferredImpactedFiles.map((f) => f.filePath),
-      ["b.ts"]
+      circularImpact.impacts[0]?.inferredImpactedFiles.map((f) => ({
+        filePath: f.filePath,
+        depth: f.depth,
+      })),
+      [
+        { filePath: "b.ts", depth: 1 },
+        { filePath: "c.ts", depth: 2 },
+      ]
     );
   });
 });
