@@ -31,6 +31,18 @@ export class NotFoundError extends AppError {
   }
 }
 
+export class ConflictError extends AppError {
+  constructor(message, code = "CONFLICT") {
+    super(message, 409, code);
+  }
+}
+
+export class DatabaseError extends AppError {
+  constructor(message, code = "DATABASE_ERROR") {
+    super(message, 503, code);
+  }
+}
+
 export class FlagsmithApiError extends AppError {
   constructor(message, statusCode = 502, code = "FLAGSMITH_API_ERROR") {
     super(message, statusCode, code);
