@@ -8,9 +8,11 @@ import {
 } from "./middlewares/error.middleware.js";
 import { createFlagsmithRepository } from "./repositories/flagsmith.repository.js";
 import { createRepositoryRepository } from "./repositories/repository.repository.js";
+import { createWebhookRepository } from "./repositories/webhook.repository.js";
 import { createWorkflowRepository } from "./repositories/workflow.repository.js";
 import { createFlagsmithRouter } from "./routes/flagsmith.routes.js";
 import { createGitHubRouter } from "./routes/github.routes.js";
+import { createWebhookRouter } from "./routes/webhook.routes.js";
 import { createWorkflowRouter } from "./routes/workflow.routes.js";
 import {
   createFlagsmithService,
@@ -21,6 +23,10 @@ import {
   type GitHubService,
 } from "./services/github.service.js";
 import {
+  createWebhookService,
+  type WebhookService,
+} from "./services/webhook.service.js";
+import {
   createWorkflowService,
   type WorkflowService,
 } from "./services/workflow.service.js";
@@ -29,6 +35,7 @@ export interface AppDependencies {
   flagsmithService?: FlagsmithService;
   githubService?: GitHubService;
   workflowService?: WorkflowService;
+  webhookService?: WebhookService;
   checkDbHealth?: () => Promise<DatabaseHealth>;
   extraRouters?: Array<{ path: string; router: express.Router }>;
 }
@@ -44,6 +51,7 @@ export function createApp(deps: AppDependencies = {}): Express {
   const repositoryRepo = createRepositoryRepository();
   const flagsmithRepo = createFlagsmithRepository();
   const workflowRepo = createWorkflowRepository();
+  const webhookRepo = createWebhookRepository();
 
   const flagsmithService =
     deps.flagsmithService ??
@@ -61,6 +69,13 @@ export function createApp(deps: AppDependencies = {}): Express {
       workflowRepository: workflowRepo,
       repositoryRepo,
       flagsmithRepository: flagsmithRepo,
+    });
+
+  const webhookService =
+    deps.webhookService ??
+    createWebhookService({
+      webhookRepository: webhookRepo,
+      repositoryRepo,
     });
 
   const dbHealthCheck = deps.checkDbHealth ?? (() => checkDatabaseHealth());
@@ -93,6 +108,7 @@ export function createApp(deps: AppDependencies = {}): Express {
   app.use("/api/integrations/flagsmith", createFlagsmithRouter(flagsmithService));
   app.use("/api/integrations/github", createGitHubRouter(githubService));
   app.use("/api/workflow", createWorkflowRouter(workflowService));
+  app.use("/api/webhooks", createWebhookRouter(webhookService));
 
   if (deps.extraRouters) {
     for (const extra of deps.extraRouters) {
