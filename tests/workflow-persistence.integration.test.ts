@@ -186,6 +186,28 @@ describe(
         const persistedScan = await createScanRepository(prisma).findScanById(createdScanId);
         assert.ok(persistedScan);
         assert.equal(persistedScan.results.length, 1);
+
+        // Verify failed scan persistence and pagination
+        const failedScanRecord = await scanRepo.createScan({
+          repositoryId: persistedRepo.id,
+          branch: "main",
+          commitSha: "pg-failed-sha",
+        });
+        await scanRepo.failScan(failedScanRecord.id, "Simulated GitHub fetch failure");
+        const reloadedFailed = await scanRepo.findScanById(failedScanRecord.id);
+        assert.equal(reloadedFailed?.status, "FAILED");
+        assert.equal(reloadedFailed?.errorMessage, "Simulated GitHub fetch failure");
+
+        const pagedScans = await scanRepo.findAllScans("test-owner/flowpin-pg-test", {
+          limit: 1,
+          offset: 0,
+        });
+        assert.equal(pagedScans.length, 1);
+
+        const emptyFilterScans = await scanRepo.findAllScans("non-existent/repo");
+        assert.equal(emptyFilterScans.length, 0);
+
+        await prisma.scan.deleteMany({ where: { id: failedScanRecord.id } });
       } finally {
         if (createdScanId) {
           await prisma.scan.deleteMany({ where: { id: createdScanId } });

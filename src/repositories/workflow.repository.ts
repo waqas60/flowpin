@@ -113,37 +113,44 @@ export function createWorkflowRepository(
 ): WorkflowRepository {
   return {
     async createWorkflowAndSnapshot(input) {
-      const created = await prisma.$transaction(async (tx) => {
-        const workflow = await tx.workflow.create({
-          data: {
-            name: input.workflowName,
-            status: "ACTIVE",
-            branch: input.branch,
-            repositoryId: input.repositoryId,
-            flagsmithProjectId: input.flagsmithProjectId,
-            flagsmithEnvironmentId: input.flagsmithEnvId,
+      const created = await prisma.workflow.create({
+        data: {
+          name: input.workflowName,
+          status: "ACTIVE",
+          branch: input.branch,
+          repositoryId: input.repositoryId,
+          flagsmithProjectId: input.flagsmithProjectId,
+          flagsmithEnvironmentId: input.flagsmithEnvId,
+          snapshots: {
+            create: {
+              repositoryId: input.repositoryId,
+              environmentId: input.environmentId,
+              flagsmithEnvId: input.flagsmithEnvId,
+              branch: input.branch,
+              commitSha: input.commitSha,
+              status: "ACTIVE",
+              flags: input.flags as unknown as Prisma.InputJsonValue,
+            },
           },
-        });
-
-        return tx.workflowSnapshot.create({
-          data: {
-            workflowId: workflow.id,
-            repositoryId: input.repositoryId,
-            environmentId: input.environmentId,
-            flagsmithEnvId: input.flagsmithEnvId,
-            branch: input.branch,
-            commitSha: input.commitSha,
-            status: "ACTIVE",
-            flags: input.flags as unknown as Prisma.InputJsonValue,
+        },
+        include: {
+          repository: true,
+          snapshots: {
+            orderBy: { createdAt: "desc" },
+            take: 1,
+            include: {
+              workflow: true,
+              repository: true,
+            },
           },
-          include: {
-            workflow: true,
-            repository: true,
-          },
-        });
+        },
       });
 
-      return formatSnapshotRecord(created);
+      const snapshot = created.snapshots[0];
+      if (!snapshot) {
+        throw new Error("Failed to create workflow snapshot");
+      }
+      return formatSnapshotRecord(snapshot);
     },
 
     async findSnapshots(filters = {}) {
@@ -193,20 +200,23 @@ export function createWorkflowRepository(
         return null;
       }
 
-      const updated = await prisma.$transaction(async (tx) => {
-        await tx.workflow.update({
+      await prisma.$transaction([
+        prisma.workflow.update({
           where: { id: existing.workflowId },
           data: { status, completedAt },
-        });
-
-        return tx.workflowSnapshot.update({
+        }),
+        prisma.workflowSnapshot.update({
           where: { id: snapshotId },
           data: { status, completedAt },
-          include: {
-            workflow: true,
-            repository: true,
-          },
-        });
+        }),
+      ]);
+
+      const updated = await prisma.workflowSnapshot.findUniqueOrThrow({
+        where: { id: snapshotId },
+        include: {
+          workflow: true,
+          repository: true,
+        },
       });
 
       return formatSnapshotRecord(updated);

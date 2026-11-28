@@ -118,6 +118,7 @@ export interface ScanSummary {
   filesScanned: number;
   filesSkipped: number;
   truncated: boolean;
+  errorMessage: string | null;
   totalReferences: number;
   matchedReferences: number;
   unmatchedReferences: number;

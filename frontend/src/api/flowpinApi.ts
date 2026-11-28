@@ -14,7 +14,7 @@ import type {
   WorkflowStatus,
 } from "../types/api";
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "";
+const API_BASE = import.meta.env?.VITE_API_BASE_URL ?? "";
 
 export class ApiClientError extends Error {
   public readonly code: string;

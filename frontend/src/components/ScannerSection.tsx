@@ -109,7 +109,22 @@ export function ScannerSection({
                 <td>
                   {s.totalReferences} ({s.matchedReferences} matched / {s.unmatchedReferences} unmatched)
                 </td>
-                <td><span className="badge ok">{s.status}</span></td>
+                <td>
+                  <span
+                    className={`badge ${
+                      s.status === "COMPLETED"
+                        ? "ok"
+                        : s.status === "FAILED"
+                          ? "err"
+                          : "warn"
+                    }`}
+                  >
+                    {s.status}
+                  </span>
+                  {s.status === "FAILED" && s.errorMessage && (
+                    <div className="muted">{s.errorMessage}</div>
+                  )}
+                </td>
                 <td>
                   <button className="secondary" onClick={() => void handleInspectScan(s.id)}>
                     View Report

@@ -17,7 +17,21 @@ import {
   MAX_FILES_TO_SCAN,
   MAX_FILE_SIZE_BYTES,
 } from "../utils/codeAnalyzer.js";
-import { GitHubApiError, NotFoundError } from "../utils/errors.js";
+import { AppError, GitHubApiError, NotFoundError } from "../utils/errors.js";
+
+function toSafeScanErrorMessage(error: unknown): string {
+  if (error instanceof AppError) {
+    return error.message;
+  }
+  if (error instanceof Error) {
+    if (error.name.startsWith("Prisma")) {
+      return "Database error while saving scan results";
+    }
+    const firstLine = error.message.split(/\r?\n/).find((l) => l.trim().length > 0) ?? "Repository scan failed";
+    return firstLine.slice(0, 240);
+  }
+  return "Repository scan failed";
+}
 
 const FETCH_BATCH_SIZE = 5;
 
@@ -113,7 +127,8 @@ export function createScannerService({
         const filesToScan = eligibleFiles.slice(0, MAX_FILES_TO_SCAN);
         const filesSkipped = allBlobs.length - filesToScan.length;
 
-        let skippedUnreadableOrBinary = 0;
+        let unreadableCount = 0;
+        let binaryCount = 0;
         const fileContents = new Map<string, string>();
         for (let i = 0; i < filesToScan.length; i += FETCH_BATCH_SIZE) {
           const batch = filesToScan.slice(i, i + FETCH_BATCH_SIZE);
@@ -133,13 +148,27 @@ export function createScannerService({
             })
           );
           for (const item of loaded) {
-            if (item.content === null || isBinaryContent(item.content)) {
-              skippedUnreadableOrBinary += 1;
+            if (item.content === null) {
+              unreadableCount += 1;
+              continue;
+            }
+            if (isBinaryContent(item.content)) {
+              binaryCount += 1;
               continue;
             }
             fileContents.set(item.path, item.content);
           }
         }
+
+        if (filesToScan.length > 0 && unreadableCount === filesToScan.length) {
+          throw new GitHubApiError(
+            "Failed to retrieve readable source files from GitHub",
+            502,
+            "GITHUB_CONTENT_FETCH_FAILED"
+          );
+        }
+
+        const skippedUnreadableOrBinary = unreadableCount + binaryCount;
 
         const knownFlags = await loadKnownFlagMap();
         const availableFiles = new Set(fileContents.keys());
@@ -188,8 +217,7 @@ export function createScannerService({
           dependencies,
         });
       } catch (error) {
-        const message =
-          error instanceof Error ? error.message : "Repository scan failed";
+        const message = toSafeScanErrorMessage(error);
         await scanRepository.failScan(scan.id, message).catch(() => {});
         throw error;
       }
