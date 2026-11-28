@@ -2,28 +2,43 @@
  * Base application error with HTTP status code and machine-readable error code.
  */
 export class AppError extends Error {
-  constructor(message, statusCode = 500, code = "INTERNAL_ERROR") {
+  constructor(message, statusCode = 500, code = "INTERNAL_ERROR", details = null) {
     super(message);
     this.name = this.constructor.name;
     this.statusCode = statusCode;
     this.code = code;
+    if (details) {
+      this.details = details;
+    }
   }
 }
 
-/**
- * Thrown when required environment configuration is missing or invalid.
- */
 export class ConfigurationError extends AppError {
   constructor(message, code = "CONFIGURATION_ERROR") {
     super(message, 500, code);
   }
 }
 
-/**
- * Thrown when a Flagsmith Management API request fails or returns an error.
- */
+export class ValidationError extends AppError {
+  constructor(message, code = "VALIDATION_ERROR", details = null) {
+    super(message, 400, code, details);
+  }
+}
+
+export class NotFoundError extends AppError {
+  constructor(message, code = "NOT_FOUND") {
+    super(message, 404, code);
+  }
+}
+
 export class FlagsmithApiError extends AppError {
   constructor(message, statusCode = 502, code = "FLAGSMITH_API_ERROR") {
+    super(message, statusCode, code);
+  }
+}
+
+export class GitHubApiError extends AppError {
+  constructor(message, statusCode = 502, code = "GITHUB_API_ERROR") {
     super(message, statusCode, code);
   }
 }

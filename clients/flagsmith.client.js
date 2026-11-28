@@ -7,6 +7,13 @@ const MAX_PAGINATION_PAGES = 100;
  * Maps Flagsmith HTTP error statuses to safe, descriptive application errors.
  */
 function mapHttpError(status) {
+  if (status === 400 || status === 422) {
+    return new FlagsmithApiError(
+      "Flagsmith rejected the request due to invalid parameters or payload",
+      400,
+      "FLAGSMITH_BAD_REQUEST"
+    );
+  }
   if (status === 401) {
     return new FlagsmithApiError(
       "Flagsmith authentication failed: invalid or expired API token",
@@ -23,7 +30,7 @@ function mapHttpError(status) {
   }
   if (status === 404) {
     return new FlagsmithApiError(
-      "Flagsmith resource not found (check FLAGSMITH_PROJECT_ID)",
+      "Flagsmith resource not found (check FLAGSMITH_PROJECT_ID or resource ID)",
       404,
       "FLAGSMITH_NOT_FOUND"
     );
@@ -67,7 +74,7 @@ function resolveNextPageUrl(nextUrl, baseUrl) {
 }
 
 /**
- * Creates a read-only Flagsmith Management API client.
+ * Creates a Flagsmith Management API client.
  */
 export function createFlagsmithClient({
   config = null,
@@ -77,22 +84,31 @@ export function createFlagsmithClient({
     return config ?? getFlagsmithConfig();
   }
 
-  async function requestJson(urlOrPath) {
+  async function requestJson(urlOrPath, { method = "GET", body = undefined } = {}) {
     const resolvedConfig = resolveConfig();
     const targetUrl = urlOrPath.startsWith("http")
       ? urlOrPath
       : `${resolvedConfig.baseUrl}${urlOrPath}`;
 
+    const headers = {
+      Authorization: `Api-Key ${resolvedConfig.apiToken}`,
+      Accept: "application/json",
+    };
+
+    const fetchOptions = {
+      method,
+      headers,
+      signal: AbortSignal.timeout(resolvedConfig.timeoutMs),
+    };
+
+    if (body !== undefined) {
+      headers["Content-Type"] = "application/json";
+      fetchOptions.body = JSON.stringify(body);
+    }
+
     let response;
     try {
-      response = await fetchFn(targetUrl, {
-        method: "GET",
-        headers: {
-          Authorization: `Api-Key ${resolvedConfig.apiToken}`,
-          Accept: "application/json",
-        },
-        signal: AbortSignal.timeout(resolvedConfig.timeoutMs),
-      });
+      response = await fetchFn(targetUrl, fetchOptions);
     } catch (error) {
       if (error?.name === "TimeoutError" || error?.name === "AbortError") {
         throw new FlagsmithApiError(
@@ -200,6 +216,64 @@ export function createFlagsmithClient({
       const { projectId } = resolveConfig();
       const encodedId = encodeURIComponent(projectId);
       return requestPaginatedList(`/api/v1/projects/${encodedId}/features/`);
+    },
+
+    async getFeature(featureId) {
+      const { projectId } = resolveConfig();
+      const encodedProjectId = encodeURIComponent(projectId);
+      const encodedFeatureId = encodeURIComponent(featureId);
+      const data = await requestJson(
+        `/api/v1/projects/${encodedProjectId}/features/${encodedFeatureId}/`
+      );
+      if (Array.isArray(data)) {
+        throw new FlagsmithApiError(
+          "Flagsmith API returned an unexpected feature response format",
+          502,
+          "FLAGSMITH_INVALID_RESPONSE"
+        );
+      }
+      return data;
+    },
+
+    async createFeature(payload) {
+      const { projectId } = resolveConfig();
+      const encodedProjectId = encodeURIComponent(projectId);
+      return requestJson(`/api/v1/projects/${encodedProjectId}/features/`, {
+        method: "POST",
+        body: payload,
+      });
+    },
+
+    async updateFeature(featureId, payload) {
+      const { projectId } = resolveConfig();
+      const encodedProjectId = encodeURIComponent(projectId);
+      const encodedFeatureId = encodeURIComponent(featureId);
+      return requestJson(
+        `/api/v1/projects/${encodedProjectId}/features/${encodedFeatureId}/`,
+        {
+          method: "PATCH",
+          body: payload,
+        }
+      );
+    },
+
+    async getEnvironmentFeatureStates(environmentApiKey) {
+      const encodedKey = encodeURIComponent(environmentApiKey);
+      return requestPaginatedList(
+        `/api/v1/environments/${encodedKey}/featurestates/`
+      );
+    },
+
+    async updateEnvironmentFeatureState(environmentApiKey, featureStateId, payload) {
+      const encodedKey = encodeURIComponent(environmentApiKey);
+      const encodedStateId = encodeURIComponent(featureStateId);
+      return requestJson(
+        `/api/v1/environments/${encodedKey}/featurestates/${encodedStateId}/`,
+        {
+          method: "PATCH",
+          body: payload,
+        }
+      );
     },
   };
 }

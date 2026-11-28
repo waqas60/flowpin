@@ -3,7 +3,10 @@ import cors from "cors";
 import express from "express";
 import { pathToFileURL } from "node:url";
 import { createFlagsmithRouter } from "./routes/flagsmith.routes.js";
-import { errorMiddleware } from "./middlewares/error.middleware.js";
+import {
+  errorMiddleware,
+  notFoundMiddleware,
+} from "./middlewares/error.middleware.js";
 import { flagsmithService as defaultFlagsmithService } from "./services/flagsmith.service.js";
 
 /**
@@ -24,6 +27,7 @@ export function createApp({ flagsmithService = defaultFlagsmithService } = {}) {
 
   app.use("/api/integrations/flagsmith", createFlagsmithRouter(flagsmithService));
 
+  app.use(notFoundMiddleware);
   app.use(errorMiddleware);
 
   return app;

@@ -53,3 +53,22 @@ export function normalizeFeature(feature) {
     tags: Array.isArray(feature.tags) ? feature.tags : [],
   };
 }
+
+/**
+ * Normalizes a Flagsmith environment-specific feature state object.
+ */
+export function normalizeFeatureState(state) {
+  if (!state || typeof state !== "object") {
+    return null;
+  }
+
+  return {
+    id: state.id ?? null,
+    feature: state.feature ?? null,
+    environment: state.environment ?? null,
+    enabled: Boolean(state.enabled),
+    featureStateValue: state.feature_state_value ?? null,
+    featureSegment: state.feature_segment ?? null,
+    identity: state.identity ?? null,
+  };
+}

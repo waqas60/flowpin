@@ -1,4 +1,11 @@
-import { AppError } from "../utils/errors.js";
+import { AppError, NotFoundError } from "../utils/errors.js";
+
+/**
+ * Handles unmatched routes cleanly with a structured 404 response.
+ */
+export function notFoundMiddleware(req, res, next) {
+  next(new NotFoundError(`Route not found: ${req.method} ${req.originalUrl}`, "ROUTE_NOT_FOUND"));
+}
 
 /**
  * Central Express error-handling middleware.
@@ -9,14 +16,32 @@ export function errorMiddleware(err, req, res, next) {
     return next(err);
   }
 
-  if (err instanceof AppError) {
-    return res.status(err.statusCode).json({
+  if (err instanceof SyntaxError && err.status === 400 && "body" in err) {
+    return res.status(400).json({
       success: false,
       error: {
-        code: err.code,
-        message: err.message,
+        code: "INVALID_JSON",
+        message: "Request body contains invalid JSON",
       },
     });
+  }
+
+  if (err instanceof AppError) {
+    const payload = {
+      code: err.code,
+      message: err.message,
+    };
+    if (err.details) {
+      payload.details = err.details;
+    }
+    return res.status(err.statusCode).json({
+      success: false,
+      error: payload,
+    });
+  }
+
+  if (process.env.NODE_ENV !== "test") {
+    console.error(`[Error] ${req.method} ${req.originalUrl}:`, err?.message || "Unexpected error");
   }
 
   return res.status(500).json({
