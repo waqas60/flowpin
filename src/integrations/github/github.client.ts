@@ -1,0 +1,271 @@
+import { Octokit } from "octokit";
+import { createAppAuth } from "@octokit/auth-app";
+import { GitHubApiError } from "../../utils/errors.js";
+import { getGitHubConfig, type GitHubConfig } from "../../config/env.js";
+import type { GitHubTreeEntry } from "../../types/github.js";
+
+export interface RawGitHubRepository {
+  id: number;
+  name: string;
+  full_name: string;
+  owner: { login: string };
+  private: boolean;
+  default_branch: string;
+  html_url: string;
+}
+
+export interface RawGitHubCommit {
+  sha: string;
+  commit: {
+    message: string;
+    author?: { date?: string } | null;
+  };
+}
+
+export interface RawGitHubBranch {
+  name: string;
+  commit: { sha: string };
+  protected: boolean;
+}
+
+export interface OctokitLike {
+  request(route: string, params?: Record<string, unknown>): Promise<{ data: unknown }>;
+}
+
+export type OctokitFactory = (config: GitHubConfig) => Promise<OctokitLike>;
+
+function mapGitHubError(error: unknown): GitHubApiError {
+  const errObj = error as { status?: number; response?: { status?: number } };
+  const status = errObj?.status ?? errObj?.response?.status;
+
+  if (status === 401) {
+    return new GitHubApiError(
+      "GitHub authentication failed: check App ID, installation ID, or private key",
+      401,
+      "GITHUB_UNAUTHORIZED"
+    );
+  }
+  if (status === 403) {
+    return new GitHubApiError(
+      "GitHub access denied: insufficient App permissions or rate limit exceeded",
+      403,
+      "GITHUB_FORBIDDEN"
+    );
+  }
+  if (status === 404) {
+    return new GitHubApiError(
+      "GitHub repository, branch, or installation was not found",
+      404,
+      "GITHUB_NOT_FOUND"
+    );
+  }
+  if (status === 422) {
+    return new GitHubApiError(
+      "GitHub rejected the request parameters",
+      400,
+      "GITHUB_VALIDATION_ERROR"
+    );
+  }
+  if (status === 429) {
+    return new GitHubApiError(
+      "GitHub API rate limit exceeded; please retry later",
+      429,
+      "GITHUB_RATE_LIMITED"
+    );
+  }
+  if (status && status >= 500) {
+    return new GitHubApiError(
+      `GitHub service error (HTTP ${status})`,
+      502,
+      "GITHUB_UPSTREAM_ERROR"
+    );
+  }
+  return new GitHubApiError(
+    "Failed to communicate with GitHub API",
+    502,
+    "GITHUB_NETWORK_ERROR"
+  );
+}
+
+async function defaultOctokitFactory(config: GitHubConfig): Promise<OctokitLike> {
+  const appOctokit = new Octokit({
+    authStrategy: createAppAuth,
+    auth: {
+      appId: config.appId,
+      privateKey: config.privateKey,
+    },
+  });
+
+  const installationAuth = (await appOctokit.auth({
+    type: "installation",
+    installationId: config.installationId,
+  })) as { token: string };
+
+  return new Octokit({
+    auth: installationAuth.token,
+  }) as unknown as OctokitLike;
+}
+
+export interface GitHubClient {
+  resolveConfig(): GitHubConfig;
+  listInstalledRepositories(): Promise<RawGitHubRepository[]>;
+  getRepository(params: { owner: string; repo: string }): Promise<RawGitHubRepository>;
+  getLatestCommit(params: {
+    owner: string;
+    repo: string;
+    branch?: string;
+  }): Promise<RawGitHubCommit | null>;
+  listBranches(params: { owner: string; repo: string }): Promise<RawGitHubBranch[]>;
+  getRepositoryTree(params: {
+    owner: string;
+    repo: string;
+    treeSha: string;
+  }): Promise<{ entries: GitHubTreeEntry[]; truncated: boolean }>;
+  getFileContent(params: {
+    owner: string;
+    repo: string;
+    path: string;
+    ref: string;
+  }): Promise<string>;
+}
+
+export function createGitHubClient({
+  config = null,
+  octokitFactory = defaultOctokitFactory,
+}: {
+  config?: GitHubConfig | null;
+  octokitFactory?: OctokitFactory;
+} = {}): GitHubClient {
+  let cachedOctokit: OctokitLike | null = null;
+
+  function resolveConfig(): GitHubConfig {
+    return config ?? getGitHubConfig();
+  }
+
+  async function getOctokit(): Promise<OctokitLike> {
+    if (cachedOctokit) {
+      return cachedOctokit;
+    }
+    const resolvedConfig = resolveConfig();
+    try {
+      cachedOctokit = await octokitFactory(resolvedConfig);
+      return cachedOctokit;
+    } catch (error) {
+      throw mapGitHubError(error);
+    }
+  }
+
+  async function runRequest<T>(
+    route: string,
+    params?: Record<string, unknown>
+  ): Promise<T> {
+    const octokit = await getOctokit();
+    try {
+      const response = await octokit.request(route, params);
+      return response.data as T;
+    } catch (error) {
+      const status = (error as { status?: number })?.status;
+      if (status === 401) {
+        cachedOctokit = null;
+      }
+      throw mapGitHubError(error);
+    }
+  }
+
+  return {
+    resolveConfig,
+
+    async listInstalledRepositories() {
+      const data = await runRequest<{ repositories?: RawGitHubRepository[] }>(
+        "GET /installation/repositories",
+        { per_page: 50 }
+      );
+      return Array.isArray(data.repositories) ? data.repositories : [];
+    },
+
+    async getRepository({ owner, repo }) {
+      return runRequest<RawGitHubRepository>("GET /repos/{owner}/{repo}", {
+        owner,
+        repo,
+      });
+    },
+
+    async getLatestCommit({ owner, repo, branch }) {
+      const params: Record<string, unknown> = { owner, repo, per_page: 1 };
+      if (branch) {
+        params.sha = branch;
+      }
+      const commits = await runRequest<RawGitHubCommit[]>(
+        "GET /repos/{owner}/{repo}/commits",
+        params
+      );
+      return Array.isArray(commits) ? (commits[0] ?? null) : null;
+    },
+
+    async listBranches({ owner, repo }) {
+      const branches = await runRequest<RawGitHubBranch[]>(
+        "GET /repos/{owner}/{repo}/branches",
+        { owner, repo, per_page: 30 }
+      );
+      return Array.isArray(branches) ? branches : [];
+    },
+
+    async getRepositoryTree({ owner, repo, treeSha }) {
+      const data = await runRequest<{
+        tree?: Array<{ path?: string; type?: string; size?: number; sha?: string }>;
+        truncated?: boolean;
+      }>("GET /repos/{owner}/{repo}/git/trees/{tree_sha}", {
+        owner,
+        repo,
+        tree_sha: treeSha,
+        recursive: "1",
+      });
+
+      const entries: GitHubTreeEntry[] = (data.tree ?? [])
+        .filter(
+          (item): item is { path: string; type: "blob" | "tree"; size?: number; sha: string } =>
+            typeof item.path === "string" &&
+            typeof item.sha === "string" &&
+            (item.type === "blob" || item.type === "tree")
+        )
+        .map((item) => ({
+          path: item.path,
+          type: item.type,
+          size: item.size,
+          sha: item.sha,
+        }));
+
+      return {
+        entries,
+        truncated: Boolean(data.truncated),
+      };
+    },
+
+    async getFileContent({ owner, repo, path, ref }) {
+      const data = await runRequest<{
+        content?: string;
+        encoding?: string;
+        type?: string;
+      }>("GET /repos/{owner}/{repo}/contents/{path}", {
+        owner,
+        repo,
+        path,
+        ref,
+      });
+
+      if (data.type !== "file" || typeof data.content !== "string") {
+        throw new GitHubApiError(
+          `Unsupported GitHub content type for ${path}`,
+          422,
+          "GITHUB_UNSUPPORTED_CONTENT"
+        );
+      }
+
+      if (data.encoding === "base64") {
+        return Buffer.from(data.content.replace(/\n/g, ""), "base64").toString("utf8");
+      }
+
+      return data.content;
+    },
+  };
+}

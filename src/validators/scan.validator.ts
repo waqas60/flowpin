@@ -1,0 +1,22 @@
+import { z } from "zod";
+import { githubBranchSchema, githubSlugSchema } from "./github.validator.js";
+
+export const createScanBodySchema = z
+  .object({
+    owner: githubSlugSchema.optional(),
+    repo: githubSlugSchema.optional(),
+    branch: githubBranchSchema.optional(),
+  })
+  .refine(
+    (data) => (data.owner === undefined) === (data.repo === undefined),
+    "owner and repo must be provided together"
+  );
+
+export const listScansQuerySchema = z.object({
+  repo: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, "repo filter must be owner/name")
+    .refine((val) => !val.includes(".."), "Invalid repo filter")
+    .optional(),
+});

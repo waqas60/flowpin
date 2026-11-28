@@ -1,0 +1,184 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum WorkflowStatus {
+  ACTIVE
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum ScanStatus {
+  PENDING
+  COMPLETED
+  FAILED
+}
+
+model Repository {
+  id                Int               @id @default(autoincrement())
+  githubRepoId      Int?              @unique
+  owner             String
+  name              String
+  fullName          String            @unique
+  defaultBranch     String            @default("main")
+  isPrivate         Boolean           @default(false)
+  htmlUrl           String?
+  lastCommitSha     String?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  workflows         Workflow[]
+  snapshots         WorkflowSnapshot[]
+  scans             Scan[]
+  webhookDeliveries WebhookDelivery[]
+
+  @@map("repositories")
+}
+
+model Environment {
+  id                 Int                @id @default(autoincrement())
+  flagsmithEnvId     Int                @unique
+  flagsmithProjectId Int
+  name               String
+  description        String?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+  snapshots          WorkflowSnapshot[]
+
+  @@index([flagsmithProjectId])
+  @@map("environments")
+}
+
+model FeatureFlag {
+  id                 Int          @id @default(autoincrement())
+  flagsmithFeatureId Int          @unique
+  flagsmithProjectId Int
+  name               String
+  description        String?
+  type               String       @default("STANDARD")
+  defaultEnabled     Boolean      @default(false)
+  initialValue       String?
+  isArchived         Boolean      @default(false)
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+  scanResults        ScanResult[]
+
+  @@unique([flagsmithProjectId, name])
+  @@index([flagsmithProjectId])
+  @@map("feature_flags")
+}
+
+model Workflow {
+  id                     String             @id @default(uuid())
+  name                   String
+  status                 WorkflowStatus     @default(ACTIVE)
+  branch                 String
+  repositoryId           Int
+  flagsmithProjectId     Int?
+  flagsmithEnvironmentId Int
+  createdAt              DateTime           @default(now())
+  updatedAt              DateTime           @updatedAt
+  completedAt            DateTime?
+  repository             Repository         @relation(fields: [repositoryId], references: [id], onDelete: Restrict)
+  snapshots              WorkflowSnapshot[]
+
+  @@index([status, createdAt])
+  @@index([repositoryId, createdAt])
+  @@map("workflows")
+}
+
+model WorkflowSnapshot {
+  id             String         @id @default(uuid())
+  workflowId     String
+  repositoryId   Int
+  environmentId  Int?
+  flagsmithEnvId Int
+  branch         String
+  commitSha      String
+  status         WorkflowStatus @default(ACTIVE)
+  flags          Json
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  completedAt    DateTime?
+  workflow       Workflow       @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  repository     Repository     @relation(fields: [repositoryId], references: [id], onDelete: Restrict)
+  environment    Environment?   @relation(fields: [environmentId], references: [id], onDelete: SetNull)
+
+  @@index([workflowId, createdAt])
+  @@index([repositoryId, createdAt])
+  @@index([status, createdAt])
+  @@map("workflow_snapshots")
+}
+
+model WebhookDelivery {
+  id                 Int         @id @default(autoincrement())
+  deliveryId         String      @unique
+  event              String
+  action             String?
+  repositoryId       Int?
+  repositoryFullName String?
+  status             String      @default("processed")
+  summary            String?
+  payload            Json
+  receivedAt         DateTime    @default(now())
+  repository         Repository? @relation(fields: [repositoryId], references: [id], onDelete: SetNull)
+
+  @@index([event, receivedAt])
+  @@map("webhook_deliveries")
+}
+
+model Scan {
+  id           String           @id @default(uuid())
+  repositoryId Int
+  branch       String
+  commitSha    String
+  status       ScanStatus       @default(PENDING)
+  filesScanned Int              @default(0)
+  filesSkipped Int              @default(0)
+  truncated    Boolean          @default(false)
+  errorMessage String?
+  createdAt    DateTime         @default(now())
+  completedAt  DateTime?
+  repository   Repository       @relation(fields: [repositoryId], references: [id], onDelete: Restrict)
+  results      ScanResult[]
+  dependencies DependencyEdge[]
+
+  @@index([repositoryId, createdAt])
+  @@map("scans")
+}
+
+model ScanResult {
+  id            Int          @id @default(autoincrement())
+  scanId        String
+  featureFlagId Int?
+  flagName      String
+  filePath      String
+  lineNumber    Int
+  pattern       String
+  snippet       String
+  matched       Boolean      @default(false)
+  scan          Scan         @relation(fields: [scanId], references: [id], onDelete: Cascade)
+  featureFlag   FeatureFlag? @relation(fields: [featureFlagId], references: [id], onDelete: SetNull)
+
+  @@index([scanId, flagName])
+  @@index([scanId, filePath])
+  @@map("scan_results")
+}
+
+model DependencyEdge {
+  id         Int    @id @default(autoincrement())
+  scanId     String
+  sourceFile String
+  targetFile String
+  importType String
+  scan       Scan   @relation(fields: [scanId], references: [id], onDelete: Cascade)
+
+  @@index([scanId, sourceFile])
+  @@index([scanId, targetFile])
+  @@map("dependency_edges")
+}

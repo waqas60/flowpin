@@ -1,0 +1,107 @@
+import cors from "cors";
+import express, { type Express, type Request } from "express";
+import { checkDatabaseHealth, type DatabaseHealth } from "./config/database.js";
+import { getServerConfig } from "./config/env.js";
+import {
+  errorMiddleware,
+  notFoundMiddleware,
+} from "./middlewares/error.middleware.js";
+import { createFlagsmithRepository } from "./repositories/flagsmith.repository.js";
+import { createRepositoryRepository } from "./repositories/repository.repository.js";
+import { createWorkflowRepository } from "./repositories/workflow.repository.js";
+import { createFlagsmithRouter } from "./routes/flagsmith.routes.js";
+import { createGitHubRouter } from "./routes/github.routes.js";
+import { createWorkflowRouter } from "./routes/workflow.routes.js";
+import {
+  createFlagsmithService,
+  type FlagsmithService,
+} from "./services/flagsmith.service.js";
+import {
+  createGitHubService,
+  type GitHubService,
+} from "./services/github.service.js";
+import {
+  createWorkflowService,
+  type WorkflowService,
+} from "./services/workflow.service.js";
+
+export interface AppDependencies {
+  flagsmithService?: FlagsmithService;
+  githubService?: GitHubService;
+  workflowService?: WorkflowService;
+  checkDbHealth?: () => Promise<DatabaseHealth>;
+  extraRouters?: Array<{ path: string; router: express.Router }>;
+}
+
+export interface RequestWithRawBody extends Request {
+  rawBody?: Buffer;
+}
+
+export function createApp(deps: AppDependencies = {}): Express {
+  const app = express();
+  const serverConfig = getServerConfig();
+
+  const repositoryRepo = createRepositoryRepository();
+  const flagsmithRepo = createFlagsmithRepository();
+  const workflowRepo = createWorkflowRepository();
+
+  const flagsmithService =
+    deps.flagsmithService ??
+    createFlagsmithService({ flagsmithRepository: flagsmithRepo });
+
+  const githubService =
+    deps.githubService ??
+    createGitHubService({ repositoryRepo });
+
+  const workflowService =
+    deps.workflowService ??
+    createWorkflowService({
+      flagsmithService,
+      githubService,
+      workflowRepository: workflowRepo,
+      repositoryRepo,
+      flagsmithRepository: flagsmithRepo,
+    });
+
+  const dbHealthCheck = deps.checkDbHealth ?? (() => checkDatabaseHealth());
+
+  app.use(
+    cors({
+      origin: serverConfig.corsOrigin,
+    })
+  );
+
+  app.use(
+    express.json({
+      limit: "1mb",
+      verify: (req, _res, buf) => {
+        (req as RequestWithRawBody).rawBody = buf;
+      },
+    })
+  );
+
+  app.get("/health", async (_req, res) => {
+    const database = await dbHealthCheck();
+    const statusCode = database.connected ? 200 : 503;
+    res.status(statusCode).json({
+      status: database.connected ? "success" : "degraded",
+      message: "FlowPin backend is running",
+      database,
+    });
+  });
+
+  app.use("/api/integrations/flagsmith", createFlagsmithRouter(flagsmithService));
+  app.use("/api/integrations/github", createGitHubRouter(githubService));
+  app.use("/api/workflow", createWorkflowRouter(workflowService));
+
+  if (deps.extraRouters) {
+    for (const extra of deps.extraRouters) {
+      app.use(extra.path, extra.router);
+    }
+  }
+
+  app.use(notFoundMiddleware);
+  app.use(errorMiddleware);
+
+  return app;
+}
