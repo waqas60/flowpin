@@ -149,3 +149,91 @@ export function validateFeatureStateBody(req, res, next) {
   }
   next();
 }
+
+const GITHUB_SLUG_PATTERN = /^[A-Za-z0-9_.-]+$/;
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/**
+ * Validates optional `owner` and `repo` query parameters (must be provided together if specified).
+ */
+export function validateOptionalRepoQuery(req, res, next) {
+  const { owner, repo } = req.query || {};
+  const hasOwner = owner !== undefined;
+  const hasRepo = repo !== undefined;
+
+  if (hasOwner !== hasRepo) {
+    return next(
+      new ValidationError(
+        "Both owner and repo query parameters must be provided together",
+        "VALIDATION_ERROR"
+      )
+    );
+  }
+
+  if (hasOwner && (!GITHUB_SLUG_PATTERN.test(String(owner)) || !GITHUB_SLUG_PATTERN.test(String(repo)))) {
+    return next(
+      new ValidationError(
+        "Invalid GitHub owner or repo name format",
+        "VALIDATION_ERROR"
+      )
+    );
+  }
+
+  next();
+}
+
+/**
+ * Validates a UUID route parameter.
+ */
+export function validateUuidParam(paramName) {
+  return (req, res, next) => {
+    const raw = req.params?.[paramName];
+    if (!raw || !UUID_PATTERN.test(String(raw))) {
+      return next(
+        new ValidationError(
+          `Invalid ${paramName}: must be a valid UUID`,
+          "INVALID_PARAMETER"
+        )
+      );
+    }
+    next();
+  };
+}
+
+/**
+ * Validates payload for starting a pinned FlowPin workflow snapshot.
+ */
+export function validateWorkflowSnapshotBody(req, res, next) {
+  const { environmentId, workflowName, owner, repo } = req.body;
+  const errors = [];
+
+  if (
+    environmentId === undefined ||
+    !Number.isInteger(Number(environmentId)) ||
+    Number(environmentId) <= 0
+  ) {
+    errors.push("environmentId is required and must be a positive integer");
+  }
+
+  if (
+    workflowName !== undefined &&
+    (typeof workflowName !== "string" || workflowName.trim().length === 0)
+  ) {
+    errors.push("workflowName must be a non-empty string");
+  }
+
+  if ((owner !== undefined) !== (repo !== undefined)) {
+    errors.push("owner and repo must be provided together");
+  } else if (
+    owner !== undefined &&
+    (!GITHUB_SLUG_PATTERN.test(String(owner)) || !GITHUB_SLUG_PATTERN.test(String(repo)))
+  ) {
+    errors.push("owner and repo must be valid GitHub identifiers");
+  }
+
+  if (errors.length > 0) {
+    return next(new ValidationError("Invalid workflow snapshot payload", "VALIDATION_ERROR", errors));
+  }
+  next();
+}

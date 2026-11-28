@@ -4,7 +4,7 @@
   "description": "flowpin saves feature flag values when a workflow starts and reuses them across services until it completes.",
   "main": "index.js",
   "scripts": {
-    "test": "node --test tests/flagsmith.test.js",
+    "test": "node --test tests/flagsmith.test.js tests/github-workflow.test.js",
     "test:e2e": "playwright test",
     "dev": "nodemon index.js",
     "start": "node index.js"

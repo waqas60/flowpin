@@ -3,17 +3,27 @@ import cors from "cors";
 import express from "express";
 import { pathToFileURL } from "node:url";
 import { createFlagsmithRouter } from "./routes/flagsmith.routes.js";
+import { createGitHubRouter } from "./routes/github.routes.js";
+import { createWorkflowRouter } from "./routes/workflow.routes.js";
 import {
   errorMiddleware,
   notFoundMiddleware,
 } from "./middlewares/error.middleware.js";
 import { flagsmithService as defaultFlagsmithService } from "./services/flagsmith.service.js";
+import { githubService as defaultGitHubService } from "./services/github.service.js";
+import { createWorkflowService } from "./services/workflow.service.js";
 
 /**
  * Creates and configures the Express application.
  */
-export function createApp({ flagsmithService = defaultFlagsmithService } = {}) {
+export function createApp({
+  flagsmithService = defaultFlagsmithService,
+  githubService = defaultGitHubService,
+  workflowService = null,
+} = {}) {
   const app = express();
+  const resolvedWorkflowService =
+    workflowService ?? createWorkflowService({ flagsmithService, githubService });
 
   app.use(cors());
   app.use(express.json());
@@ -26,6 +36,8 @@ export function createApp({ flagsmithService = defaultFlagsmithService } = {}) {
   });
 
   app.use("/api/integrations/flagsmith", createFlagsmithRouter(flagsmithService));
+  app.use("/api/integrations/github", createGitHubRouter(githubService));
+  app.use("/api/workflow", createWorkflowRouter(resolvedWorkflowService));
 
   app.use(notFoundMiddleware);
   app.use(errorMiddleware);
