@@ -3,10 +3,14 @@ import assert from "node:assert/strict";
 import { connectDatabase, disconnectDatabase, getPrismaClient } from "../src/config/database.js";
 import { createFlagsmithRepository } from "../src/repositories/flagsmith.repository.js";
 import { createRepositoryRepository } from "../src/repositories/repository.repository.js";
+import { createScanRepository } from "../src/repositories/scan.repository.js";
+import { createWebhookRepository } from "../src/repositories/webhook.repository.js";
 import { createWorkflowRepository } from "../src/repositories/workflow.repository.js";
+import { createWebhookService } from "../src/services/webhook.service.js";
 import { createWorkflowService } from "../src/services/workflow.service.js";
 import type { FlagsmithService } from "../src/services/flagsmith.service.js";
 import type { GitHubService } from "../src/services/github.service.js";
+import crypto from "node:crypto";
 
 const TEST_DATABASE_URL = (process.env.TEST_DATABASE_URL || "").trim();
 
@@ -14,14 +18,15 @@ describe(
   "PostgreSQL real restart-persistence integration",
   { skip: TEST_DATABASE_URL ? false : "TEST_DATABASE_URL is not configured" },
   () => {
-    it("persists workflow snapshots across PostgreSQL disconnect and reconnect", async () => {
+    it("persists workflows, multiple snapshots, scans, and deduplicated webhooks across DB reconnect", async () => {
       const env: NodeJS.ProcessEnv = { ...process.env, DATABASE_URL: TEST_DATABASE_URL };
       process.env.DATABASE_URL = TEST_DATABASE_URL;
       const prisma = getPrismaClient();
       await connectDatabase(env, prisma);
 
-      let createdSnapshotId: string | null = null;
-      let createdWorkflowId: string | null = null;
+      const createdWorkflowIds: string[] = [];
+      let createdScanId: string | null = null;
+      const testDeliveryId = `pg-test-delivery-${Date.now()}`;
 
       try {
         const mockFlagsmith = {
@@ -74,21 +79,88 @@ describe(
           },
         } as unknown as GitHubService;
 
+        const repoRepository = createRepositoryRepository(prisma);
         const service1 = createWorkflowService({
           flagsmithService: mockFlagsmith,
           githubService: mockGitHub,
           workflowRepository: createWorkflowRepository(prisma),
-          repositoryRepo: createRepositoryRepository(prisma),
+          repositoryRepo: repoRepository,
           flagsmithRepository: createFlagsmithRepository(prisma),
         });
 
-        const created = await service1.startWorkflowSnapshot({
+        const snap1 = await service1.startWorkflowSnapshot({
           environmentId: 99901,
-          workflowName: "pg-restart-verification",
+          workflowName: "pg-restart-verification-1",
         });
-        createdSnapshotId = created.id;
-        createdWorkflowId = created.workflowId;
+        createdWorkflowIds.push(snap1.workflowId);
 
+        const snap2 = await service1.startWorkflowSnapshot({
+          environmentId: 99901,
+          workflowName: "pg-restart-verification-2",
+        });
+        createdWorkflowIds.push(snap2.workflowId);
+
+        // Persist a scan + result
+        const persistedRepo = await repoRepository.findByFullName("test-owner/flowpin-pg-test");
+        assert.ok(persistedRepo);
+        const scanRepo = createScanRepository(prisma);
+        const pendingScan = await scanRepo.createScan({
+          repositoryId: persistedRepo.id,
+          branch: "main",
+          commitSha: "pg-test-commit-sha",
+        });
+        createdScanId = pendingScan.id;
+        await scanRepo.completeScan({
+          scanId: pendingScan.id,
+          filesScanned: 2,
+          filesSkipped: 0,
+          truncated: false,
+          results: [
+            {
+              featureFlagId: null,
+              flagName: "pg_test_flag",
+              filePath: "src/demo.ts",
+              lineNumber: 3,
+              pattern: "hasFeature",
+              snippet: "hasFeature('pg_test_flag')",
+              matched: false,
+            },
+          ],
+          dependencies: [],
+        });
+
+        // Persist a webhook delivery and verify duplicate rejection
+        const webhookService = createWebhookService({
+          webhookRepository: createWebhookRepository(prisma),
+          repositoryRepo: repoRepository,
+          getSecret: () => "pg-webhook-secret",
+        });
+        const hookBody = { zen: "pg-test" };
+        const rawBody = Buffer.from(JSON.stringify(hookBody), "utf8");
+        const sig = `sha256=${crypto
+          .createHmac("sha256", "pg-webhook-secret")
+          .update(rawBody)
+          .digest("hex")}`;
+
+        const hook1 = await webhookService.processGitHubWebhook({
+          deliveryId: testDeliveryId,
+          event: "ping",
+          signatureHeader: sig,
+          rawBody,
+          payload: hookBody,
+        });
+        assert.equal(hook1.duplicate, false);
+
+        const hookDup = await webhookService.processGitHubWebhook({
+          deliveryId: testDeliveryId,
+          event: "ping",
+          signatureHeader: sig,
+          rawBody,
+          payload: hookBody,
+        });
+        assert.equal(hookDup.duplicate, true);
+
+        // Simulate full backend restart
         await disconnectDatabase(prisma);
         await connectDatabase(env, prisma);
 
@@ -100,17 +172,28 @@ describe(
           flagsmithRepository: createFlagsmithRepository(prisma),
         });
 
-        const reloaded = await service2.getWorkflowSnapshot(createdSnapshotId);
-        assert.equal(reloaded.id, createdSnapshotId);
-        assert.equal(reloaded.commitSha, "pg-test-commit-sha");
+        const reloaded1 = await service2.getWorkflowSnapshot(snap1.id);
+        const reloaded2 = await service2.getWorkflowSnapshot(snap2.id);
+        assert.equal(reloaded1.commitSha, "pg-test-commit-sha");
+        assert.equal(reloaded2.workflowName, "pg-restart-verification-2");
 
-        const completed = await service2.completeWorkflowSnapshot(createdSnapshotId);
+        const failed = await service2.updateWorkflowSnapshotStatus(snap1.id, "FAILED");
+        assert.equal(failed.status, "FAILED");
+        const completed = await service2.completeWorkflowSnapshot(snap2.id);
         assert.equal(completed.status, "COMPLETED");
         assert.ok(completed.completedAt);
+
+        const persistedScan = await createScanRepository(prisma).findScanById(createdScanId);
+        assert.ok(persistedScan);
+        assert.equal(persistedScan.results.length, 1);
       } finally {
-        if (createdWorkflowId) {
-          await prisma.workflow.deleteMany({ where: { id: createdWorkflowId } });
+        if (createdScanId) {
+          await prisma.scan.deleteMany({ where: { id: createdScanId } });
         }
+        if (createdWorkflowIds.length > 0) {
+          await prisma.workflow.deleteMany({ where: { id: { in: createdWorkflowIds } } });
+        }
+        await prisma.webhookDelivery.deleteMany({ where: { deliveryId: testDeliveryId } });
         await prisma.repository.deleteMany({
           where: { fullName: "test-owner/flowpin-pg-test" },
         });

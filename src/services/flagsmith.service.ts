@@ -8,7 +8,7 @@ import {
   normalizeFeatureState,
   normalizeProject,
 } from "../integrations/flagsmith/flagsmith.normalizer.js";
-import { NotFoundError } from "../utils/errors.js";
+import { FlagsmithApiError, NotFoundError } from "../utils/errors.js";
 import type { FlagsmithRepository } from "../repositories/flagsmith.repository.js";
 import type {
   CreateFeatureInput,
@@ -20,6 +20,18 @@ import type {
   UpdateFeatureInput,
   UpdateFeatureStateInput,
 } from "../types/flagsmith.js";
+
+function toFlagsmithV2Value(
+  value: string | number | boolean | null | undefined
+): { type: "string" | "int" | "bool"; value: string | number | boolean } {
+  if (typeof value === "boolean") {
+    return { type: "bool", value };
+  }
+  if (typeof value === "number" && Number.isInteger(value)) {
+    return { type: "int", value };
+  }
+  return { type: "string", value: value === null || value === undefined ? "" : String(value) };
+}
 
 export interface FlagsmithService {
   getProject(): Promise<FlagsmithProjectDto>;
@@ -183,12 +195,46 @@ export function createFlagsmithService({
       payload.feature_state_value = input.featureStateValue;
     }
 
-    const updated = await client.updateEnvironmentFeatureState(
-      apiKey,
-      defaultState.id,
-      payload
-    );
-    return normalizeFeatureState(updated);
+    try {
+      const updated = await client.updateEnvironmentFeatureState(
+        apiKey,
+        defaultState.id,
+        payload
+      );
+      return normalizeFeatureState(updated);
+    } catch (error) {
+      if (
+        !(error instanceof FlagsmithApiError) ||
+        error.code !== "FLAGSMITH_BAD_REQUEST"
+      ) {
+        throw error;
+      }
+
+      const nextEnabled = input.enabled ?? defaultState.enabled;
+      const nextValue =
+        input.featureStateValue !== undefined
+          ? input.featureStateValue
+          : defaultState.feature_state_value ?? null;
+
+      const v2Updated = await client.updateEnvironmentFeatureV2(apiKey, featureId, {
+        environment_default: {
+          enabled: nextEnabled,
+          value: toFlagsmithV2Value(nextValue),
+        },
+      });
+
+      const resolvedValue = v2Updated.environment_default?.value?.value;
+      return normalizeFeatureState({
+        id: defaultState.id,
+        feature: featureId,
+        environment: defaultState.environment ?? environmentId,
+        enabled: v2Updated.environment_default?.enabled ?? nextEnabled,
+        feature_state_value:
+          resolvedValue === "" ? null : (resolvedValue ?? nextValue),
+        feature_segment: null,
+        identity: null,
+      });
+    }
   }
 
   async function getFlagsmithOverview(): Promise<FlagsmithOverviewDto> {

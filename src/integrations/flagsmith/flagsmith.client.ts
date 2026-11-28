@@ -105,6 +105,16 @@ export interface FlagsmithClient {
     featureStateId: number,
     payload: Record<string, unknown>
   ): Promise<RawFlagsmithFeatureState>;
+  updateEnvironmentFeatureV2(
+    environmentApiKey: string,
+    featureId: number,
+    payload: Record<string, unknown>
+  ): Promise<{
+    environment_default?: {
+      enabled?: boolean;
+      value?: { type?: string; value?: string | number | boolean | null } | null;
+    };
+  }>;
 }
 
 export function createFlagsmithClient({
@@ -301,6 +311,18 @@ export function createFlagsmithClient({
     async updateEnvironmentFeatureState(environmentApiKey, featureStateId, payload) {
       return requestJson<RawFlagsmithFeatureState>(
         `/api/v1/environments/${encodeURIComponent(environmentApiKey)}/featurestates/${encodeURIComponent(String(featureStateId))}/`,
+        { method: "PATCH", body: payload }
+      );
+    },
+
+    async updateEnvironmentFeatureV2(environmentApiKey, featureId, payload) {
+      return requestJson<{
+        environment_default?: {
+          enabled?: boolean;
+          value?: { type?: string; value?: string | number | boolean | null } | null;
+        };
+      }>(
+        `/api/__future__/environments/${encodeURIComponent(environmentApiKey)}/features/${encodeURIComponent(String(featureId))}/`,
         { method: "PATCH", body: payload }
       );
     },
