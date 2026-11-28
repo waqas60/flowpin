@@ -176,11 +176,17 @@ export function createGitHubClient({
     resolveConfig,
 
     async listInstalledRepositories() {
-      const data = await runRequest<{ repositories?: RawGitHubRepository[] }>(
-        "GET /installation/repositories",
-        { per_page: 50 }
-      );
-      return Array.isArray(data.repositories) ? data.repositories : [];
+      const allRepos: RawGitHubRepository[] = [];
+      for (let page = 1; page <= 10; page += 1) {
+        const data = await runRequest<{ repositories?: RawGitHubRepository[] }>(
+          "GET /installation/repositories",
+          { per_page: 100, page }
+        );
+        const batch = Array.isArray(data.repositories) ? data.repositories : [];
+        allRepos.push(...batch);
+        if (batch.length < 100) break;
+      }
+      return allRepos;
     },
 
     async getRepository({ owner, repo }) {
@@ -203,11 +209,17 @@ export function createGitHubClient({
     },
 
     async listBranches({ owner, repo }) {
-      const branches = await runRequest<RawGitHubBranch[]>(
-        "GET /repos/{owner}/{repo}/branches",
-        { owner, repo, per_page: 30 }
-      );
-      return Array.isArray(branches) ? branches : [];
+      const allBranches: RawGitHubBranch[] = [];
+      for (let page = 1; page <= 10; page += 1) {
+        const batch = await runRequest<RawGitHubBranch[]>(
+          "GET /repos/{owner}/{repo}/branches",
+          { owner, repo, per_page: 100, page }
+        );
+        if (!Array.isArray(batch) || batch.length === 0) break;
+        allBranches.push(...batch);
+        if (batch.length < 100) break;
+      }
+      return allBranches;
     },
 
     async getRepositoryTree({ owner, repo, treeSha }) {

@@ -6,6 +6,10 @@ import {
   errorMiddleware,
   notFoundMiddleware,
 } from "./middlewares/error.middleware.js";
+import {
+  createRateLimitMiddleware,
+  securityHeadersMiddleware,
+} from "./middlewares/security.middleware.js";
 import { createFlagsmithRepository } from "./repositories/flagsmith.repository.js";
 import { createRepositoryRepository } from "./repositories/repository.repository.js";
 import { createScanRepository } from "./repositories/scan.repository.js";
@@ -79,13 +83,6 @@ export function createApp(deps: AppDependencies = {}): Express {
       flagsmithRepository: flagsmithRepo,
     });
 
-  const webhookService =
-    deps.webhookService ??
-    createWebhookService({
-      webhookRepository: webhookRepo,
-      repositoryRepo,
-    });
-
   const scannerService =
     deps.scannerService ??
     createScannerService({
@@ -96,13 +93,30 @@ export function createApp(deps: AppDependencies = {}): Express {
       scanRepository: scanRepo,
     });
 
+  const webhookService =
+    deps.webhookService ??
+    createWebhookService({
+      webhookRepository: webhookRepo,
+      repositoryRepo,
+      onPushScan: async ({ repositoryId, owner, repo, branch, commitSha }) => {
+        const existingScan = await scanRepo.findByRepoAndCommit(repositoryId, commitSha);
+        if (existingScan) {
+          return;
+        }
+        await scannerService.runScan({ owner, repo, branch });
+      },
+    });
+
   const dbHealthCheck = deps.checkDbHealth ?? (() => checkDatabaseHealth());
 
+  app.disable("x-powered-by");
+  app.use(securityHeadersMiddleware);
   app.use(
     cors({
       origin: serverConfig.corsOrigin,
     })
   );
+  app.use("/api", createRateLimitMiddleware());
 
   app.use(
     express.json({

@@ -65,14 +65,24 @@ interface GitHubWebhookRepoPayload {
   owner?: { login?: string };
 }
 
+export type OnPushScanHandler = (params: {
+  repositoryId: number;
+  owner: string;
+  repo: string;
+  branch: string;
+  commitSha: string;
+}) => Promise<void>;
+
 export function createWebhookService({
   webhookRepository,
   repositoryRepo,
   getSecret = () => getGitHubWebhookSecret(),
+  onPushScan = null,
 }: {
   webhookRepository: WebhookRepository;
   repositoryRepo: RepositoryRepository;
   getSecret?: () => string;
+  onPushScan?: OnPushScanHandler | null;
 }): WebhookService {
   return {
     async processGitHubWebhook(input) {
@@ -139,6 +149,14 @@ export function createWebhookService({
         repoFullName = persistedRepo.fullName;
       }
 
+      let pushScanParams: {
+        repositoryId: number;
+        owner: string;
+        repo: string;
+        branch: string;
+        commitSha: string;
+      } | null = null;
+
       if (event === "ping") {
         status = "processed";
         summary = "GitHub webhook ping verified";
@@ -146,8 +164,28 @@ export function createWebhookService({
         const ref = typeof payload.ref === "string" ? payload.ref : "";
         const branch = ref.replace(/^refs\/heads\//, "") || "unknown";
         const afterSha = typeof payload.after === "string" ? payload.after : "unknown";
+        const isBranchDeletion = /^0+$/.test(afterSha);
         status = "processed";
         summary = `Push event synced for ${repoFullName ?? "repository"}@${branch} (${afterSha.slice(0, 7)})`;
+
+        if (
+          onPushScan &&
+          persistedRepoId !== null &&
+          repoPayload?.owner?.login &&
+          repoPayload.name &&
+          branch !== "unknown" &&
+          afterSha !== "unknown" &&
+          !isBranchDeletion
+        ) {
+          pushScanParams = {
+            repositoryId: persistedRepoId,
+            owner: repoPayload.owner.login,
+            repo: repoPayload.name,
+            branch,
+            commitSha: afterSha,
+          };
+          summary += "; background scan queued";
+        }
       } else if (event === "installation" || event === "installation_repositories") {
         const addedRepos = Array.isArray(payload.repositories_added)
           ? (payload.repositories_added as GitHubWebhookRepoPayload[])
@@ -179,6 +217,13 @@ export function createWebhookService({
         summary,
         payload,
       });
+
+      if (pushScanParams && onPushScan) {
+        void onPushScan(pushScanParams).catch((err: unknown) => {
+          const msg = err instanceof Error ? err.message : "Unknown scan error";
+          console.error(`[Webhook] Background scan failed: ${msg}`);
+        });
+      }
 
       return {
         deliveryId,

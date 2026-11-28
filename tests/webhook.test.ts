@@ -92,10 +92,14 @@ function createFakeWebhookDeps() {
 describe("GitHub Webhooks", () => {
   it("verifies HMAC-SHA256 signatures, processes push events, and deduplicates deliveries", async () => {
     const { repositoryRepo, webhookRepository, repos } = createFakeWebhookDeps();
+    const triggered: Array<{ branch: string; commitSha: string }> = [];
     const webhookService = createWebhookService({
       webhookRepository,
       repositoryRepo,
       getSecret: () => WEBHOOK_SECRET,
+      onPushScan: async ({ branch, commitSha }) => {
+        triggered.push({ branch, commitSha });
+      },
     });
 
     const app = createApp({
@@ -138,6 +142,7 @@ describe("GitHub Webhooks", () => {
     assert.equal(res1.body.data.duplicate, false);
     assert.equal(res1.body.data.status, "processed");
     assert.equal(repos.get("waqas60/flowpin")?.lastCommitSha, "deadbeef1234567");
+    assert.deepEqual(triggered, [{ branch: "main", commitSha: "deadbeef1234567" }]);
 
     // Duplicate delivery ID must be ignored safely
     const resDup = await dispatchRequest<{
