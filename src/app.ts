@@ -8,10 +8,12 @@ import {
 } from "./middlewares/error.middleware.js";
 import { createFlagsmithRepository } from "./repositories/flagsmith.repository.js";
 import { createRepositoryRepository } from "./repositories/repository.repository.js";
+import { createScanRepository } from "./repositories/scan.repository.js";
 import { createWebhookRepository } from "./repositories/webhook.repository.js";
 import { createWorkflowRepository } from "./repositories/workflow.repository.js";
 import { createFlagsmithRouter } from "./routes/flagsmith.routes.js";
 import { createGitHubRouter } from "./routes/github.routes.js";
+import { createScanRouter } from "./routes/scan.routes.js";
 import { createWebhookRouter } from "./routes/webhook.routes.js";
 import { createWorkflowRouter } from "./routes/workflow.routes.js";
 import {
@@ -22,6 +24,10 @@ import {
   createGitHubService,
   type GitHubService,
 } from "./services/github.service.js";
+import {
+  createScannerService,
+  type ScannerService,
+} from "./services/scanner.service.js";
 import {
   createWebhookService,
   type WebhookService,
@@ -36,6 +42,7 @@ export interface AppDependencies {
   githubService?: GitHubService;
   workflowService?: WorkflowService;
   webhookService?: WebhookService;
+  scannerService?: ScannerService;
   checkDbHealth?: () => Promise<DatabaseHealth>;
   extraRouters?: Array<{ path: string; router: express.Router }>;
 }
@@ -52,6 +59,7 @@ export function createApp(deps: AppDependencies = {}): Express {
   const flagsmithRepo = createFlagsmithRepository();
   const workflowRepo = createWorkflowRepository();
   const webhookRepo = createWebhookRepository();
+  const scanRepo = createScanRepository();
 
   const flagsmithService =
     deps.flagsmithService ??
@@ -76,6 +84,16 @@ export function createApp(deps: AppDependencies = {}): Express {
     createWebhookService({
       webhookRepository: webhookRepo,
       repositoryRepo,
+    });
+
+  const scannerService =
+    deps.scannerService ??
+    createScannerService({
+      githubService,
+      flagsmithService,
+      flagsmithRepository: flagsmithRepo,
+      repositoryRepo,
+      scanRepository: scanRepo,
     });
 
   const dbHealthCheck = deps.checkDbHealth ?? (() => checkDatabaseHealth());
@@ -109,6 +127,7 @@ export function createApp(deps: AppDependencies = {}): Express {
   app.use("/api/integrations/github", createGitHubRouter(githubService));
   app.use("/api/workflow", createWorkflowRouter(workflowService));
   app.use("/api/webhooks", createWebhookRouter(webhookService));
+  app.use("/api/scans", createScanRouter(scannerService));
 
   if (deps.extraRouters) {
     for (const extra of deps.extraRouters) {
