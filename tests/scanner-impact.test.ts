@@ -15,7 +15,11 @@ import {
   extractImportEdges,
   isSupportedSourceFile,
 } from "../src/utils/codeAnalyzer.js";
-import { dispatchRequest } from "./helpers/dispatch.js";
+import {
+  createTestAuthService,
+  dispatchRequest,
+  TEST_AUTH_HEADERS,
+} from "./helpers/dispatch.js";
 
 describe("Source-code analyzer & dependency extractor", () => {
   it("excludes node_modules, dist, build, and non-source files", () => {
@@ -267,12 +271,16 @@ describe("Scanner & dependency impact API routes", () => {
       scanRepository,
     });
 
-    const app = createApp({ scannerService });
+    const app = createApp({
+      authService: createTestAuthService(),
+      scannerService,
+    });
 
     const scanRes = await dispatchRequest<{ success: boolean; data: ScanDetailDto }>(app, {
       method: "POST",
       url: "/api/scans",
       body: { owner: "waqas60", repo: "flowpin" },
+      headers: TEST_AUTH_HEADERS,
     });
 
     assert.equal(scanRes.status, 201);
@@ -294,6 +302,7 @@ describe("Scanner & dependency impact API routes", () => {
     }>(app, {
       method: "GET",
       url: `/api/scans/${scanRes.body.data.id}/impact`,
+      headers: TEST_AUTH_HEADERS,
     });
 
     assert.equal(impactRes.status, 200);

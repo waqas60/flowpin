@@ -36,10 +36,14 @@ function toSafeScanErrorMessage(error: unknown): string {
 const FETCH_BATCH_SIZE = 5;
 
 export interface ScannerService {
-  runScan(target?: GitHubTargetInput): Promise<ScanDetailDto>;
-  listScans(repoFullName?: string): Promise<ScanSummaryDto[]>;
-  getScanById(scanId: string): Promise<ScanDetailDto>;
-  getScanImpact(scanId: string): Promise<ScanImpactDto>;
+  runScan(target?: GitHubTargetInput, userId?: string): Promise<ScanDetailDto>;
+  listScans(
+    repoFullName?: string,
+    pagination?: { limit?: number; offset?: number },
+    userId?: string
+  ): Promise<ScanSummaryDto[]>;
+  getScanById(scanId: string, userId?: string): Promise<ScanDetailDto>;
+  getScanImpact(scanId: string, userId?: string): Promise<ScanImpactDto>;
 }
 
 export function createScannerService({
@@ -55,24 +59,27 @@ export function createScannerService({
   repositoryRepo: RepositoryRepository;
   scanRepository: ScanRepository;
 }): ScannerService {
-  async function loadKnownFlagMap(): Promise<Map<string, number>> {
+  async function loadKnownFlagMap(
+    activeFlagsmith: FlagsmithService | null
+  ): Promise<Map<string, number>> {
     const knownMap = new Map<string, number>();
+    let resolvedProjectId = Number(process.env.FLAGSMITH_PROJECT_ID || 0);
 
-    if (flagsmithService) {
+    if (activeFlagsmith) {
       try {
-        await flagsmithService.getFeatures();
+        const fetched = await activeFlagsmith.getFeatures();
+        if (fetched[0]?.project) {
+          resolvedProjectId = fetched[0].project;
+        }
       } catch {
         // Proceed with cached DB flags if Flagsmith credentials are unavailable.
       }
     }
 
-    if (flagsmithRepository) {
-      const projectIdRaw = Number(process.env.FLAGSMITH_PROJECT_ID || 0);
-      if (Number.isInteger(projectIdRaw) && projectIdRaw > 0) {
-        const dbFlags = await flagsmithRepository.findFeaturesByProject(projectIdRaw);
-        for (const flag of dbFlags) {
-          knownMap.set(flag.name, flag.id);
-        }
+    if (flagsmithRepository && Number.isInteger(resolvedProjectId) && resolvedProjectId > 0) {
+      const dbFlags = await flagsmithRepository.findFeaturesByProject(resolvedProjectId);
+      for (const flag of dbFlags) {
+        knownMap.set(flag.name, flag.id);
       }
     }
 
@@ -80,8 +87,17 @@ export function createScannerService({
   }
 
   return {
-    async runScan(target = {}) {
-      const repoSummary = await githubService.getRepositorySummary(target);
+    async runScan(target = {}, userId) {
+      const activeGitHub =
+        userId && githubService.forUser
+          ? await githubService.forUser(userId)
+          : githubService;
+      const activeFlagsmith =
+        userId && flagsmithService?.forUser
+          ? await flagsmithService.forUser(userId).catch(() => null)
+          : flagsmithService;
+
+      const repoSummary = await activeGitHub.getRepositorySummary(target);
       if (!repoSummary.latestCommitSha) {
         throw new GitHubApiError(
           "Cannot scan repository without a resolved commit SHA",
@@ -102,13 +118,14 @@ export function createScannerService({
       });
 
       const scan = await scanRepository.createScan({
+        ...(userId ? { userId } : {}),
         repositoryId: persistedRepo.id,
         branch: repoSummary.branch,
         commitSha: repoSummary.latestCommitSha,
       });
 
       try {
-        const client = githubService.getClient();
+        const client = activeGitHub.getClient();
         const treeResult = await client.getRepositoryTree({
           owner: repoSummary.owner,
           repo: repoSummary.name,
@@ -170,7 +187,7 @@ export function createScannerService({
 
         const skippedUnreadableOrBinary = unreadableCount + binaryCount;
 
-        const knownFlags = await loadKnownFlagMap();
+        const knownFlags = await loadKnownFlagMap(activeFlagsmith);
         const availableFiles = new Set(fileContents.keys());
         const results: Array<{
           featureFlagId: number | null;
@@ -223,20 +240,23 @@ export function createScannerService({
       }
     },
 
-    async listScans(repoFullName) {
-      return scanRepository.findAllScans(repoFullName);
+    async listScans(repoFullName, pagination, userId) {
+      return scanRepository.findAllScans(repoFullName, {
+        ...pagination,
+        ...(userId ? { userId } : {}),
+      });
     },
 
-    async getScanById(scanId) {
-      const scan = await scanRepository.findScanById(scanId);
+    async getScanById(scanId, userId) {
+      const scan = await scanRepository.findScanById(scanId, userId);
       if (!scan) {
         throw new NotFoundError(`Scan ${scanId} was not found`, "SCAN_NOT_FOUND");
       }
       return scan;
     },
 
-    async getScanImpact(scanId) {
-      const scan = await this.getScanById(scanId);
+    async getScanImpact(scanId, userId) {
+      const scan = await this.getScanById(scanId, userId);
       return computeDependencyImpact(scan);
     },
   };

@@ -12,7 +12,11 @@ import type { RepositoryRepository } from "../src/repositories/repository.reposi
 import type { WorkflowRepository } from "../src/repositories/workflow.repository.js";
 import { ConfigurationError, DatabaseError, GitHubApiError } from "../src/utils/errors.js";
 import { createApp } from "../src/app.js";
-import { dispatchRequest } from "./helpers/dispatch.js";
+import {
+  createTestAuthService,
+  dispatchRequest,
+  TEST_AUTH_HEADERS,
+} from "./helpers/dispatch.js";
 import type { WorkflowSnapshotDto } from "../src/types/workflow.js";
 
 const TEST_GITHUB_CONFIG: GitHubConfig = {
@@ -297,7 +301,9 @@ describe("GitHub & Workflow routes", () => {
     const flagsmithService = createMockFlagsmithService();
     const githubService = createMockGitHubService();
 
+    const authService = createTestAuthService();
     const app1 = createApp({
+      authService,
       flagsmithService,
       githubService,
       workflowService: createWorkflowService({
@@ -312,6 +318,7 @@ describe("GitHub & Workflow routes", () => {
     const installed = await dispatchRequest<{ success: boolean; data: unknown[] }>(app1, {
       method: "GET",
       url: "/api/integrations/github/installations/repositories",
+      headers: TEST_AUTH_HEADERS,
     });
     assert.equal(installed.status, 200);
     assert.equal(installed.body.data.length, 1);
@@ -323,6 +330,7 @@ describe("GitHub & Workflow routes", () => {
       method: "POST",
       url: "/api/workflow/snapshots",
       body: { environmentId: 101, workflowName: "deploy-v1", branch: "release" },
+      headers: TEST_AUTH_HEADERS,
     });
     assert.equal(created.status, 201);
     assert.equal(created.body.data.status, "ACTIVE");
@@ -333,6 +341,7 @@ describe("GitHub & Workflow routes", () => {
 
     // Simulate process restart with new Express app sharing the same repository
     const app2 = createApp({
+      authService,
       flagsmithService,
       githubService,
       workflowService: createWorkflowService({
@@ -347,6 +356,7 @@ describe("GitHub & Workflow routes", () => {
     const fetched = await dispatchRequest<{ data: WorkflowSnapshotDto }>(app2, {
       method: "GET",
       url: `/api/workflow/snapshots/${snapshotId}`,
+      headers: TEST_AUTH_HEADERS,
     });
     assert.equal(fetched.status, 200);
     assert.equal(fetched.body.data.id, snapshotId);
@@ -354,6 +364,7 @@ describe("GitHub & Workflow routes", () => {
     const completed = await dispatchRequest<{ data: WorkflowSnapshotDto }>(app2, {
       method: "PATCH",
       url: `/api/workflow/snapshots/${snapshotId}/complete`,
+      headers: TEST_AUTH_HEADERS,
     });
     assert.equal(completed.status, 200);
     assert.equal(completed.body.data.status, "COMPLETED");
@@ -362,6 +373,7 @@ describe("GitHub & Workflow routes", () => {
     const filtered = await dispatchRequest<{ data: WorkflowSnapshotDto[] }>(app2, {
       method: "GET",
       url: "/api/workflow/snapshots?status=COMPLETED&repo=waqas60/flowpin",
+      headers: TEST_AUTH_HEADERS,
     });
     assert.equal(filtered.status, 200);
     assert.equal(filtered.body.data.length, 1);
@@ -371,8 +383,10 @@ describe("GitHub & Workflow routes", () => {
     const { repositoryRepo, workflowRepository } = createFakeRelationalRepositories();
     const flagsmithService = createMockFlagsmithService();
     const incompleteGitHub = createMockGitHubService({ commitSha: null });
+    const authService = createTestAuthService();
 
     const app = createApp({
+      authService,
       flagsmithService,
       githubService: incompleteGitHub,
       workflowService: createWorkflowService({
@@ -395,11 +409,13 @@ describe("GitHub & Workflow routes", () => {
       method: "POST",
       url: "/api/workflow/snapshots",
       body: { environmentId: 101 },
+      headers: TEST_AUTH_HEADERS,
     });
     assert.equal(missingSha.status, 502);
     assert.equal(missingSha.body.error.code, "GITHUB_INCOMPLETE_METADATA");
 
     const dbFailApp = createApp({
+      authService,
       flagsmithService,
       githubService: incompleteGitHub,
       workflowService: {
@@ -418,6 +434,7 @@ describe("GitHub & Workflow routes", () => {
     const dbRes = await dispatchRequest<{ error: { code: string } }>(dbFailApp, {
       method: "GET",
       url: "/api/workflow/snapshots",
+      headers: TEST_AUTH_HEADERS,
     });
     assert.equal(dbRes.status, 503);
     assert.equal(dbRes.body.error.code, "DATABASE_UNAVAILABLE");

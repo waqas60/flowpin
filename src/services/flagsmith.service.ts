@@ -8,7 +8,8 @@ import {
   normalizeFeatureState,
   normalizeProject,
 } from "../integrations/flagsmith/flagsmith.normalizer.js";
-import { FlagsmithApiError, NotFoundError } from "../utils/errors.js";
+import { FlagsmithApiError, NotFoundError, UnauthorizedError } from "../utils/errors.js";
+import type { ConnectionsRepository } from "../repositories/connections.repository.js";
 import type { FlagsmithRepository } from "../repositories/flagsmith.repository.js";
 import type {
   CreateFeatureInput,
@@ -52,14 +53,17 @@ export interface FlagsmithService {
     input: UpdateFeatureStateInput
   ): Promise<FlagsmithFeatureStateDto>;
   getFlagsmithOverview(): Promise<FlagsmithOverviewDto>;
+  forUser?(userId: string): Promise<FlagsmithService>;
 }
 
 export function createFlagsmithService({
   client = createFlagsmithClient(),
   flagsmithRepository = null,
+  connectionsRepository = null,
 }: {
   client?: FlagsmithClient;
   flagsmithRepository?: FlagsmithRepository | null;
+  connectionsRepository?: ConnectionsRepository | null;
 } = {}): FlagsmithService {
   async function resolveEnvironmentApiKey(environmentId: number): Promise<string> {
     const rawEnvironments = await client.getEnvironments();
@@ -251,7 +255,32 @@ export function createFlagsmithService({
     };
   }
 
-  return {
+  async function forUser(userId: string): Promise<FlagsmithService> {
+    if (!connectionsRepository) {
+      return serviceApi;
+    }
+    const conn = await connectionsRepository.getFlagsmithConnection(userId);
+    if (!conn || conn.record.status !== "CONNECTED") {
+      throw new UnauthorizedError(
+        "Flagsmith is not connected. Connect your Flagsmith credentials first.",
+        "FLAGSMITH_NOT_CONNECTED"
+      );
+    }
+    await connectionsRepository.touchFlagsmithSync(userId);
+    return createFlagsmithService({
+      client: createFlagsmithClient({
+        config: {
+          baseUrl: conn.record.apiUrl,
+          apiToken: conn.apiToken,
+          projectId: String(conn.record.projectId),
+          timeoutMs: 10_000,
+        },
+      }),
+      flagsmithRepository,
+    });
+  }
+
+  const serviceApi: FlagsmithService = {
     getProject,
     getEnvironments,
     getFeatures,
@@ -261,5 +290,8 @@ export function createFlagsmithService({
     getEnvironmentFeatureStates,
     setEnvironmentFeatureState,
     getFlagsmithOverview,
+    forUser,
   };
+
+  return serviceApi;
 }

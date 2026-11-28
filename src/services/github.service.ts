@@ -6,7 +6,8 @@ import {
   type RawGitHubRepository,
 } from "../integrations/github/github.client.js";
 import type { RepositoryRepository } from "../repositories/repository.repository.js";
-import { ConfigurationError } from "../utils/errors.js";
+import type { ConnectionsRepository } from "../repositories/connections.repository.js";
+import { ConfigurationError, UnauthorizedError } from "../utils/errors.js";
 import type { GitHubBranchDto, GitHubRepositorySummaryDto } from "../types/github.js";
 
 export function normalizeRepository(
@@ -48,14 +49,17 @@ export interface GitHubService {
   getRepositorySummary(target?: GitHubTargetInput): Promise<GitHubRepositorySummaryDto>;
   listBranches(target?: GitHubTargetInput): Promise<GitHubBranchDto[]>;
   getClient(): GitHubClient;
+  forUser?(userId: string): Promise<GitHubService>;
 }
 
 export function createGitHubService({
   client = createGitHubClient(),
   repositoryRepo = null,
+  connectionsRepository = null,
 }: {
   client?: GitHubClient;
   repositoryRepo?: RepositoryRepository | null;
+  connectionsRepository?: ConnectionsRepository | null;
 } = {}): GitHubService {
   function resolveTarget(target: GitHubTargetInput = {}): {
     owner: string;
@@ -130,6 +134,24 @@ export function createGitHubService({
       const { owner, repo } = resolveTarget(target);
       const branches = await client.listBranches({ owner, repo });
       return branches.map(normalizeBranch);
+    },
+
+    async forUser(userId: string) {
+      if (!connectionsRepository) {
+        return this;
+      }
+      const conn = await connectionsRepository.getGitHubConnection(userId);
+      if (!conn || conn.record.status !== "CONNECTED") {
+        throw new UnauthorizedError(
+          "GitHub is not connected. Connect your GitHub account first.",
+          "GITHUB_NOT_CONNECTED"
+        );
+      }
+      await connectionsRepository.touchGitHubSync(userId);
+      return createGitHubService({
+        client: createGitHubClient({ accessToken: conn.accessToken }),
+        repositoryRepo,
+      });
     },
   };
 }

@@ -20,6 +20,70 @@ enum ScanStatus {
   FAILED
 }
 
+model User {
+  id                  String               @id @default(uuid())
+  email               String               @unique
+  name                String
+  passwordHash        String
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+  sessions            Session[]
+  githubConnection    GitHubConnection?
+  flagsmithConnection FlagsmithConnection?
+  workflows           Workflow[]
+  snapshots           WorkflowSnapshot[]
+  scans               Scan[]
+
+  @@map("users")
+}
+
+model Session {
+  id        String   @id @default(uuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@map("sessions")
+}
+
+model GitHubConnection {
+  id                    String    @id @default(uuid())
+  userId                String    @unique
+  githubUserId          Int?
+  githubLogin           String
+  avatarUrl             String?
+  encryptedAccessToken  String
+  encryptedRefreshToken String?
+  tokenExpiresAt        DateTime?
+  scope                 String?
+  status                String    @default("CONNECTED")
+  lastSyncedAt          DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("github_connections")
+}
+
+model FlagsmithConnection {
+  id                String    @id @default(uuid())
+  userId            String    @unique
+  apiUrl            String
+  encryptedApiToken String
+  projectId         Int
+  projectName       String?
+  status            String    @default("CONNECTED")
+  lastSyncedAt      DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("flagsmith_connections")
+}
+
 model Repository {
   id                Int               @id @default(autoincrement())
   githubRepoId      Int?              @unique
@@ -75,6 +139,7 @@ model FeatureFlag {
 
 model Workflow {
   id                     String             @id @default(uuid())
+  userId                 String?
   name                   String
   status                 WorkflowStatus     @default(ACTIVE)
   branch                 String
@@ -84,9 +149,11 @@ model Workflow {
   createdAt              DateTime           @default(now())
   updatedAt              DateTime           @updatedAt
   completedAt            DateTime?
+  user                   User?              @relation(fields: [userId], references: [id], onDelete: Cascade)
   repository             Repository         @relation(fields: [repositoryId], references: [id], onDelete: Restrict)
   snapshots              WorkflowSnapshot[]
 
+  @@index([userId, createdAt])
   @@index([status, createdAt])
   @@index([repositoryId, createdAt])
   @@map("workflows")
@@ -94,6 +161,7 @@ model Workflow {
 
 model WorkflowSnapshot {
   id             String         @id @default(uuid())
+  userId         String?
   workflowId     String
   repositoryId   Int
   environmentId  Int?
@@ -105,10 +173,12 @@ model WorkflowSnapshot {
   createdAt      DateTime       @default(now())
   updatedAt      DateTime       @updatedAt
   completedAt    DateTime?
+  user           User?          @relation(fields: [userId], references: [id], onDelete: Cascade)
   workflow       Workflow       @relation(fields: [workflowId], references: [id], onDelete: Cascade)
   repository     Repository     @relation(fields: [repositoryId], references: [id], onDelete: Restrict)
   environment    Environment?   @relation(fields: [environmentId], references: [id], onDelete: SetNull)
 
+  @@index([userId, createdAt])
   @@index([workflowId, createdAt])
   @@index([repositoryId, createdAt])
   @@index([status, createdAt])
@@ -134,6 +204,7 @@ model WebhookDelivery {
 
 model Scan {
   id           String           @id @default(uuid())
+  userId       String?
   repositoryId Int
   branch       String
   commitSha    String
@@ -144,10 +215,12 @@ model Scan {
   errorMessage String?
   createdAt    DateTime         @default(now())
   completedAt  DateTime?
+  user         User?            @relation(fields: [userId], references: [id], onDelete: Cascade)
   repository   Repository       @relation(fields: [repositoryId], references: [id], onDelete: Restrict)
   results      ScanResult[]
   dependencies DependencyEdge[]
 
+  @@index([userId, createdAt])
   @@index([repositoryId, createdAt])
   @@map("scans")
 }

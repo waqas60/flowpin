@@ -1,9 +1,12 @@
 import type {
   ApiErrorPayload,
+  AuthUser,
+  FlagsmithConnectionStatus,
   FlagsmithFeature,
   FlagsmithFeatureState,
   FlagsmithOverview,
   GitHubBranch,
+  GitHubConnectionStatus,
   GitHubRepositorySummary,
   HealthStatus,
   ScanDetail,
@@ -29,8 +32,10 @@ export class ApiClientError extends Error {
 
 async function requestApi<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
+    credentials: "include",
     headers: {
       "Content-Type": "application/json",
+      "X-FlowPin-CSRF": "1",
       ...(init?.headers ?? {}),
     },
     ...init,
@@ -55,8 +60,68 @@ async function requestApi<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const flowpinApi = {
   async getHealth(): Promise<HealthStatus> {
-    const response = await fetch(`${API_BASE}/health`);
+    const response = await fetch(`${API_BASE}/health`, { credentials: "include" });
     return (await response.json()) as HealthStatus;
+  },
+
+  async getCurrentUser(): Promise<AuthUser> {
+    const res = await requestApi<{ user: AuthUser }>("/api/auth/me");
+    return res.user;
+  },
+
+  async register(body: {
+    name: string;
+    email: string;
+    password: string;
+  }): Promise<AuthUser> {
+    const res = await requestApi<{ user: AuthUser }>("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    return res.user;
+  },
+
+  async login(body: { email: string; password: string }): Promise<AuthUser> {
+    const res = await requestApi<{ user: AuthUser }>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    return res.user;
+  },
+
+  async logout(): Promise<void> {
+    await requestApi("/api/auth/logout", { method: "POST" });
+  },
+
+  getGitHubStatus(): Promise<GitHubConnectionStatus> {
+    return requestApi("/api/integrations/github/status");
+  },
+
+  startGitHubConnect(): Promise<{ authorizationUrl: string }> {
+    return requestApi("/api/integrations/github/connect", { method: "POST" });
+  },
+
+  disconnectGitHub(): Promise<void> {
+    return requestApi("/api/integrations/github/disconnect", { method: "POST" });
+  },
+
+  getFlagsmithStatus(): Promise<FlagsmithConnectionStatus> {
+    return requestApi("/api/integrations/flagsmith/status");
+  },
+
+  connectFlagsmith(body: {
+    apiUrl: string;
+    apiToken: string;
+    projectId: number;
+  }): Promise<FlagsmithConnectionStatus> {
+    return requestApi("/api/integrations/flagsmith/connect", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+
+  disconnectFlagsmith(): Promise<void> {
+    return requestApi("/api/integrations/flagsmith/disconnect", { method: "POST" });
   },
 
   listInstalledRepositories(): Promise<GitHubRepositorySummary[]> {
@@ -171,9 +236,19 @@ export const flowpinApi = {
     });
   },
 
-  listScans(repo?: string): Promise<ScanSummary[]> {
-    const qs = repo ? `?repo=${encodeURIComponent(repo)}` : "";
-    return requestApi(`/api/scans${qs}`);
+  listScans(
+    params?: string | { repo?: string; limit?: number; offset?: number }
+  ): Promise<ScanSummary[]> {
+    const query = new URLSearchParams();
+    if (typeof params === "string") {
+      if (params) query.set("repo", params);
+    } else if (params) {
+      if (params.repo) query.set("repo", params.repo);
+      if (params.limit !== undefined) query.set("limit", String(params.limit));
+      if (params.offset !== undefined) query.set("offset", String(params.offset));
+    }
+    const qs = query.toString();
+    return requestApi(`/api/scans${qs ? `?${qs}` : ""}`);
   },
 
   getScanDetail(scanId: string): Promise<ScanDetail> {

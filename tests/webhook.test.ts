@@ -9,7 +9,11 @@ import type {
   WebhookRepository,
 } from "../src/repositories/webhook.repository.js";
 import { createWebhookService } from "../src/services/webhook.service.js";
-import { dispatchRequest } from "./helpers/dispatch.js";
+import {
+  createTestAuthService,
+  dispatchRequest,
+  TEST_AUTH_HEADERS,
+} from "./helpers/dispatch.js";
 
 const WEBHOOK_SECRET = "test-github-webhook-secret";
 
@@ -103,6 +107,7 @@ describe("GitHub Webhooks", () => {
     });
 
     const app = createApp({
+      authService: createTestAuthService(),
       webhookService,
       checkDbHealth: async () => ({
         connected: true,
@@ -164,6 +169,7 @@ describe("GitHub Webhooks", () => {
     const listRes = await dispatchRequest<{ data: unknown[] }>(app, {
       method: "GET",
       url: "/api/webhooks/github/deliveries",
+      headers: TEST_AUTH_HEADERS,
     });
     assert.equal(listRes.status, 200);
     assert.equal(listRes.body.data.length, 1);

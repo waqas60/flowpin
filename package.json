@@ -8,7 +8,7 @@
     "typecheck": "tsc --noEmit",
     "dev": "tsx watch src/server.ts",
     "start": "node dist/src/server.js",
-    "test": "node --import tsx --test tests/database.test.ts tests/flagsmith.test.ts tests/github-workflow.test.ts tests/webhook.test.ts tests/scanner-impact.test.ts tests/self-test-fixtures.test.ts tests/security-and-failures.test.ts",
+    "test": "node --import tsx --test tests/database.test.ts tests/flagsmith.test.ts tests/github-workflow.test.ts tests/webhook.test.ts tests/scanner-impact.test.ts tests/self-test-fixtures.test.ts tests/security-and-failures.test.ts tests/auth-and-connections.test.ts",
     "test:db": "node --import tsx --test tests/workflow-persistence.integration.test.ts",
     "test:e2e": "playwright test",
     "frontend:dev": "npm --prefix frontend run dev",

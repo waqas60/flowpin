@@ -12,7 +12,11 @@ import type { ScanRepository } from "../src/repositories/scan.repository.js";
 import { createGitHubService } from "../src/services/github.service.js";
 import { createScannerService } from "../src/services/scanner.service.js";
 import type { ScanDetailDto } from "../src/types/scan.js";
-import { dispatchRequest } from "./helpers/dispatch.js";
+import {
+  createTestAuthService,
+  dispatchRequest,
+  TEST_AUTH_HEADERS,
+} from "./helpers/dispatch.js";
 
 describe("Security headers, rate limiting, and input sanitization", () => {
   it("sets defensive HTTP security headers and disables X-Powered-By", async () => {
@@ -69,13 +73,46 @@ describe("Security headers, rate limiting, and input sanitization", () => {
   });
 
   it("rejects path traversal in GitHub query parameters", async () => {
-    const app = createApp();
+    const app = createApp({ authService: createTestAuthService() });
     const res = await dispatchRequest<{ error: { code: string } }>(app, {
       method: "GET",
       url: "/api/integrations/github/repository?owner=..&repo=flowpin",
+      headers: TEST_AUTH_HEADERS,
     });
     assert.equal(res.status, 400);
     assert.equal(res.body.error.code, "VALIDATION_ERROR");
+  });
+
+  it("forwards limit and offset to scannerService.listScans and validates bounds", async () => {
+    let capturedPagination: { limit?: number; offset?: number } | undefined;
+    const app = createApp({
+      authService: createTestAuthService(),
+      scannerService: {
+        async runScan() { throw new Error("unused"); },
+        async listScans(_repo, pagination) {
+          capturedPagination = pagination;
+          return [];
+        },
+        async getScanById() { throw new Error("unused"); },
+        async getScanImpact() { throw new Error("unused"); },
+      },
+    });
+
+    const okRes = await dispatchRequest(app, {
+      method: "GET",
+      url: "/api/scans?limit=5&offset=10",
+      headers: TEST_AUTH_HEADERS,
+    });
+    assert.equal(okRes.status, 200);
+    assert.deepEqual(capturedPagination, { limit: 5, offset: 10 });
+
+    const badRes = await dispatchRequest<{ error: { code: string } }>(app, {
+      method: "GET",
+      url: "/api/scans?limit=0",
+      headers: TEST_AUTH_HEADERS,
+    });
+    assert.equal(badRes.status, 400);
+    assert.equal(badRes.body.error.code, "VALIDATION_ERROR");
   });
 });
 
@@ -264,7 +301,9 @@ describe("Scanner failure handling & case-sensitive Flagsmith matching", () => {
 describe("Frontend API client contract", () => {
   it("parses success and error payloads cleanly", async () => {
     const prevFetch = globalThis.fetch;
+    const requestedUrls: string[] = [];
     (globalThis as { fetch: unknown }).fetch = async (url: string) => {
+      requestedUrls.push(url);
       if (url.endsWith("/health")) {
         return {
           ok: true,
@@ -275,6 +314,15 @@ describe("Frontend API client contract", () => {
               message: "ok",
               database: { connected: true, provider: "postgresql", state: "connected" },
             };
+          },
+        };
+      }
+      if (url.includes("limit=5&offset=10")) {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return { success: true, data: [] };
           },
         };
       }
@@ -295,12 +343,15 @@ describe("Frontend API client contract", () => {
       const { flowpinApi, ApiClientError } = (await import(apiUrl)) as {
         flowpinApi: {
           getHealth: () => Promise<{ database: { connected: boolean } }>;
-          listScans: () => Promise<unknown>;
+          listScans: (params?: { limit?: number; offset?: number }) => Promise<unknown>;
         };
         ApiClientError: new (...args: unknown[]) => Error & { code: string; status: number };
       };
       const health = await flowpinApi.getHealth();
       assert.equal(health.database.connected, true);
+
+      await flowpinApi.listScans({ limit: 5, offset: 10 });
+      assert.ok(requestedUrls.some((u) => u.endsWith("/api/scans?limit=5&offset=10")));
 
       await assert.rejects(
         () => flowpinApi.listScans(),

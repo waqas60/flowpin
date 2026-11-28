@@ -1,15 +1,24 @@
-import type { NextFunction, Request, Response } from "express";
+import type { NextFunction, Response } from "express";
+import type { AuthenticatedRequest } from "../middlewares/auth.middleware.js";
 import type { GitHubService } from "../services/github.service.js";
 
 export function createGitHubController(service: GitHubService) {
+  async function resolveService(req: AuthenticatedRequest): Promise<GitHubService> {
+    if (req.user?.id && service.forUser) {
+      return service.forUser(req.user.id);
+    }
+    return service;
+  }
+
   return {
     async listInstallations(
-      _req: Request,
+      req: AuthenticatedRequest,
       res: Response,
       next: NextFunction
     ): Promise<void> {
       try {
-        const repositories = await service.listInstalledRepositories();
+        const active = await resolveService(req);
+        const repositories = await active.listInstalledRepositories();
         res.status(200).json({ success: true, data: repositories });
       } catch (error) {
         next(error);
@@ -17,12 +26,13 @@ export function createGitHubController(service: GitHubService) {
     },
 
     async getRepository(
-      req: Request,
+      req: AuthenticatedRequest,
       res: Response,
       next: NextFunction
     ): Promise<void> {
       try {
-        const summary = await service.getRepositorySummary({
+        const active = await resolveService(req);
+        const summary = await active.getRepositorySummary({
           owner: req.query.owner as string | undefined,
           repo: req.query.repo as string | undefined,
           branch: req.query.branch as string | undefined,
@@ -34,12 +44,13 @@ export function createGitHubController(service: GitHubService) {
     },
 
     async listBranches(
-      req: Request,
+      req: AuthenticatedRequest,
       res: Response,
       next: NextFunction
     ): Promise<void> {
       try {
-        const branches = await service.listBranches({
+        const active = await resolveService(req);
+        const branches = await active.listBranches({
           owner: req.query.owner as string | undefined,
           repo: req.query.repo as string | undefined,
         });
