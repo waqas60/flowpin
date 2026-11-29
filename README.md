@@ -43,26 +43,34 @@ config:
   look: handDrawn
   theme: neutral
 ---
-flowchart LR
-    Dev(["Developer\n(Browser)"]) -->|"1. Login & Review Diff"| UI["React + Vite UI\n(frontend/)"]
-    UI -->|"2. REST + CSRF Cookie"| API["Express 5 API\n(Auth · Rate Limit · AES-256-GCM)"]
+flowchart TD
+    subgraph Client["Frontend & API"]
+        direction LR
+        Dev(["Developer"]) -->|"UI"| UI["React + Vite\n(Vercel)"]
+        UI -->|"REST + Cookie"| API["Express 5 API\n(Auth · AES-256-GCM)"]
+    end
 
-    subgraph Core["FlowPin Core Pipeline (src/services/)"]
-        direction TB
-        Scanner["Code Scanner & Impact Graph\n(scanner + impact.service)"]
-        Stale["Stale & Unused Detector\n(staleFlags.service)"]
-        AI["AI Proposal & Validator\n(ai + proposalValidation.service)"]
-        PR["Human-Approved PR Service\n(pr.service)"]
-        Scanner --> Stale --> AI --> PR
+    subgraph Core["Cleanup Pipeline (Render)"]
+        direction LR
+        Scanner["1. Scanner & Impact"] --> Stale["2. Stale Detector"]
+        Stale --> AI["3. Groq AI + Validator"]
+        AI --> PR["4. Human-Approved PR"]
+    end
+
+    subgraph External["Data & External Services"]
+        direction LR
+        DB[("PostgreSQL\n(Prisma)")]
+        GH["GitHub App\n(Octokit)"]
+        FS["Flagsmith API"]
+        Groq["Groq AI"]
     end
 
     API --> Core
-    Core <-->|"Persist Scans, Flags,\nProposals & Jobs"| DB[("PostgreSQL\n(Prisma)")]
-
-    Scanner <-->|"Read Repo Tree & Files"| GH["GitHub App\n(Octokit + Webhooks)"]
-    PR -->|"Create Branch, Commit & PR"| GH
-    Scanner <-->|"Read Flags & Env States"| FS["Flagsmith API"]
-    AI <-->|"Single-Flag Cleanup Prompt"| Groq["Groq AI\n(llama-3.3-70b-versatile)"]
+    Core <--> DB
+    Scanner <--> GH
+    PR --> GH
+    Scanner <--> FS
+    AI <--> Groq
 ```
 
 ---
