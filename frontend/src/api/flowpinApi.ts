@@ -69,22 +69,9 @@ export const flowpinApi = {
     return res.user;
   },
 
-  async register(body: {
-    name: string;
-    email: string;
-    password: string;
-  }): Promise<AuthUser> {
-    const res = await requestApi<{ user: AuthUser }>("/api/auth/register", {
+  async completeOnboarding(): Promise<AuthUser> {
+    const res = await requestApi<{ user: AuthUser }>("/api/auth/onboarding/complete", {
       method: "POST",
-      body: JSON.stringify(body),
-    });
-    return res.user;
-  },
-
-  async login(body: { email: string; password: string }): Promise<AuthUser> {
-    const res = await requestApi<{ user: AuthUser }>("/api/auth/login", {
-      method: "POST",
-      body: JSON.stringify(body),
     });
     return res.user;
   },
@@ -97,8 +84,8 @@ export const flowpinApi = {
     return requestApi("/api/integrations/github/status");
   },
 
-  startGitHubConnect(): Promise<{ authorizationUrl: string }> {
-    return requestApi("/api/integrations/github/connect", { method: "POST" });
+  startGitHubAppInstall(): Promise<{ installUrl: string }> {
+    return requestApi("/api/integrations/github/install", { method: "POST" });
   },
 
   disconnectGitHub(): Promise<void> {

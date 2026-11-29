@@ -104,13 +104,13 @@ export function GitHubSection({
     );
   }, [selectedOwner, selectedRepo, selectedBranch]);
 
-  async function handleConnect() {
+  async function handleInstallApp() {
     setError(null);
     try {
-      const { authorizationUrl } = await flowpinApi.startGitHubConnect();
-      window.location.href = authorizationUrl;
+      const { installUrl } = await flowpinApi.startGitHubAppInstall();
+      window.location.href = installUrl;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Failed to start GitHub authorization";
+      const msg = err instanceof Error ? err.message : "Failed to start GitHub App installation";
       setError(msg);
       onNotify?.("err", msg);
     }
@@ -135,7 +135,7 @@ export function GitHubSection({
   }
 
   return (
-    <section className="card">
+    <section className="card card-tint-github">
       <div className="row" style={{ justifyContent: "space-between" }}>
         <div className="row" style={{ marginBottom: 0 }}>
           <h2>GitHub Integration</h2>
@@ -169,8 +169,8 @@ export function GitHubSection({
               </button>
             </>
           ) : (
-            <button disabled={loading} onClick={() => void handleConnect()}>
-              Connect GitHub
+            <button disabled={loading} onClick={() => void handleInstallApp()}>
+              Install GitHub App
             </button>
           )}
         </div>
@@ -186,15 +186,16 @@ export function GitHubSection({
       {loading && <LoadingState label="Syncing GitHub repositories..." />}
 
       {!connStatus?.connected && !loading && (
-        <EmptyState label="Connect your GitHub account to browse authorized repositories and run source-code scans." />
+        <EmptyState label="Install the FlowPin GitHub App to authorize repositories and run source-code scans." />
       )}
 
       {connStatus?.connected && (
         <>
-          <div className="row">
-            <label>
-              Repository:{" "}
+          <div className="field-grid-2">
+            <label className="field-stack">
+              <span className="field-label">Repository</span>
               <select
+                className="pill-select"
                 value={selectedOwner && selectedRepo ? `${selectedOwner}/${selectedRepo}` : ""}
                 onChange={(e) => {
                   const found = installedRepos.find((r) => r.fullName === e.target.value);
@@ -214,9 +215,10 @@ export function GitHubSection({
               </select>
             </label>
 
-            <label>
-              Branch:{" "}
+            <label className="field-stack">
+              <span className="field-label">Branch</span>
               <select
+                className="pill-select"
                 value={selectedBranch || summary?.branch || ""}
                 onChange={(e) => onSelectBranch(e.target.value)}
                 disabled={branches.length === 0}
@@ -231,10 +233,16 @@ export function GitHubSection({
           </div>
 
           {summary ? (
-            <div className="row">
-              <span className="badge ok">{summary.fullName}</span>
-              <span>Branch: <code>{summary.branch}</code></span>
-              <span>Commit: <code>{summary.latestCommitSha?.slice(0, 10) ?? "none"}</code></span>
+            <div className="info-pill-box">
+              <code className="pill-code">{summary.fullName}</code>
+              <span className="info-pill-group">
+                <span>Branch</span>
+                <code className="pill-code">{summary.branch}</code>
+              </span>
+              <span className="info-pill-group">
+                <span>Commit</span>
+                <code className="pill-code">{summary.latestCommitSha?.slice(0, 10) ?? "none"}</code>
+              </span>
             </div>
           ) : (
             !loading && <EmptyState label="No authorized repositories found on this GitHub account." />

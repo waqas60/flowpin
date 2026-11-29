@@ -17,7 +17,11 @@ export const connectFlagsmithSchema = z.object({
     .positive("Flagsmith project ID must be a positive integer"),
 });
 
-export const githubCallbackQuerySchema = z.object({
-  code: z.string().trim().min(1, "Missing OAuth authorization code"),
-  state: z.string().trim().min(1, "Missing OAuth state parameter"),
+export const githubInstallCallbackQuerySchema = z.object({
+  installation_id: z.coerce
+    .number()
+    .int()
+    .positive("Invalid GitHub App installation_id"),
+  state: z.string().trim().min(1, "Missing installation state parameter"),
+  setup_action: z.string().trim().optional(),
 });

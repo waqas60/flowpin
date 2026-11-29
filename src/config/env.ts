@@ -222,22 +222,28 @@ export interface GitHubOAuthConfig {
   clientSecret: string;
   callbackUrl: string;
   frontendUrl: string;
+  appBaseUrl: string;
 }
 
 const githubOAuthEnvSchema = z.object({
-  GITHUB_CLIENT_ID: z
+  GITHUB_OAUTH_CLIENT_ID: z
     .string()
     .trim()
-    .min(1, "Missing required environment variable: GITHUB_CLIENT_ID"),
-  GITHUB_CLIENT_SECRET: z
+    .min(1, "Missing required environment variable: GITHUB_OAUTH_CLIENT_ID"),
+  GITHUB_OAUTH_CLIENT_SECRET: z
     .string()
     .trim()
-    .min(1, "Missing required environment variable: GITHUB_CLIENT_SECRET"),
+    .min(1, "Missing required environment variable: GITHUB_OAUTH_CLIENT_SECRET"),
   GITHUB_OAUTH_CALLBACK_URL: z
     .string()
     .trim()
     .url("GITHUB_OAUTH_CALLBACK_URL must be a valid URL")
-    .default("http://localhost:3000/api/integrations/github/callback"),
+    .default("http://localhost:3000/api/auth/github/callback"),
+  APP_BASE_URL: z
+    .string()
+    .trim()
+    .url("APP_BASE_URL must be a valid URL")
+    .default("http://localhost:3000"),
   FRONTEND_URL: z
     .string()
     .trim()
@@ -248,12 +254,14 @@ const githubOAuthEnvSchema = z.object({
 export function getGitHubOAuthConfig(
   env: NodeJS.ProcessEnv = process.env
 ): GitHubOAuthConfig {
+  const appBaseUrl = (env.APP_BASE_URL || "http://localhost:3000").replace(/\/+$/, "");
   const parsed = githubOAuthEnvSchema.safeParse({
-    GITHUB_CLIENT_ID: env.GITHUB_CLIENT_ID ?? "",
-    GITHUB_CLIENT_SECRET: env.GITHUB_CLIENT_SECRET ?? "",
+    GITHUB_OAUTH_CLIENT_ID: env.GITHUB_OAUTH_CLIENT_ID ?? env.GITHUB_CLIENT_ID ?? "",
+    GITHUB_OAUTH_CLIENT_SECRET:
+      env.GITHUB_OAUTH_CLIENT_SECRET ?? env.GITHUB_CLIENT_SECRET ?? "",
     GITHUB_OAUTH_CALLBACK_URL:
-      env.GITHUB_OAUTH_CALLBACK_URL ||
-      "http://localhost:3000/api/integrations/github/callback",
+      env.GITHUB_OAUTH_CALLBACK_URL || `${appBaseUrl}/api/auth/github/callback`,
+    APP_BASE_URL: appBaseUrl,
     FRONTEND_URL: env.FRONTEND_URL || "http://localhost:5173",
   });
   if (!parsed.success) {
@@ -263,9 +271,10 @@ export function getGitHubOAuthConfig(
     );
   }
   return {
-    clientId: parsed.data.GITHUB_CLIENT_ID,
-    clientSecret: parsed.data.GITHUB_CLIENT_SECRET,
+    clientId: parsed.data.GITHUB_OAUTH_CLIENT_ID,
+    clientSecret: parsed.data.GITHUB_OAUTH_CLIENT_SECRET,
     callbackUrl: parsed.data.GITHUB_OAUTH_CALLBACK_URL,
+    appBaseUrl: parsed.data.APP_BASE_URL.replace(/\/+$/, ""),
     frontendUrl: parsed.data.FRONTEND_URL.replace(/\/+$/, ""),
   };
 }

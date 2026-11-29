@@ -1,12 +1,8 @@
 import { Router, type RequestHandler } from "express";
 import { createAuthController } from "../controllers/auth.controller.js";
+import { requireCsrfHeaderMiddleware } from "../middlewares/auth.middleware.js";
 import { createRateLimitMiddleware } from "../middlewares/security.middleware.js";
-import { validateBody } from "../middlewares/validate.middleware.js";
 import type { AuthService } from "../services/auth.service.js";
-import {
-  loginBodySchema,
-  registerBodySchema,
-} from "../validators/auth.validator.js";
 
 export function createAuthRouter(
   authService: AuthService,
@@ -16,23 +12,19 @@ export function createAuthRouter(
   const controller = createAuthController(authService);
   const authRateLimit = createRateLimitMiddleware({
     windowMs: 15 * 60_000,
-    maxRequests: 20,
+    maxRequests: 30,
   });
 
-  router.post(
-    "/register",
-    authRateLimit,
-    validateBody(registerBodySchema),
-    controller.register
-  );
-  router.post(
-    "/login",
-    authRateLimit,
-    validateBody(loginBodySchema),
-    controller.login
-  );
-  router.post("/logout", controller.logout);
+  router.get("/github", authRateLimit, controller.startGitHubLogin);
+  router.get("/github/callback", authRateLimit, controller.handleGitHubCallback);
+  router.post("/logout", requireCsrfHeaderMiddleware, controller.logout);
   router.get("/me", requireAuth, controller.me);
+  router.post(
+    "/onboarding/complete",
+    requireAuth,
+    requireCsrfHeaderMiddleware,
+    controller.completeOnboarding
+  );
 
   return router;
 }

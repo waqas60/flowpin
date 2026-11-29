@@ -121,7 +121,7 @@ export function FlagsmithSection({
   const stateMap = new Map(states.map((s) => [s.feature, s]));
 
   return (
-    <section className="card">
+    <section className="card card-tint-flagsmith">
       <div className="row" style={{ justifyContent: "space-between" }}>
         <div className="row" style={{ marginBottom: 0 }}>
           <h2>Flagsmith Integration</h2>
@@ -193,10 +193,11 @@ export function FlagsmithSection({
 
       {connStatus?.connected && overview && (
         <>
-          <div className="row" style={{ marginTop: "0.5rem" }}>
-            <label>
-              Environment:{" "}
+          <div style={{ marginTop: "0.85rem", maxWidth: "260px" }}>
+            <label className="field-stack">
+              <span className="field-label">Environment</span>
               <select
+                className="pill-select"
                 value={selectedEnvironmentId ?? ""}
                 onChange={(e) => void handleEnvironmentChange(Number(e.target.value))}
               >
@@ -212,36 +213,43 @@ export function FlagsmithSection({
           {overview.features.length === 0 ? (
             <EmptyState label="No feature flags found in this Flagsmith project." />
           ) : (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Feature Flag</th>
-                    <th>Type</th>
-                    <th>Evaluation Status</th>
-                    <th>Value</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {overview.features.map((f) => {
-                    const state = stateMap.get(f.id);
-                    const enabled = state ? state.enabled : f.defaultEnabled;
-                    const value = state ? state.featureStateValue : f.initialValue;
-                    return (
-                      <tr key={f.id}>
-                        <td><code>{f.name}</code></td>
-                        <td>{f.type ?? "STANDARD"}</td>
-                        <td>
-                          <span className={`badge ${enabled ? "ok" : "warn"}`}>
-                            {enabled ? "Enabled" : "Disabled"}
-                          </span>
-                        </td>
-                        <td><code>{value === null ? "-" : String(value)}</code></td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+            <div className="flag-list-wrap">
+              <div className="flag-list-header">
+                <span>Feature Flag</span>
+                <span>Type</span>
+                <span>Evaluation</span>
+                <span>Value</span>
+              </div>
+              <div className="flag-list">
+                {overview.features.map((f) => {
+                  const state = stateMap.get(f.id);
+                  const enabled = state ? state.enabled : f.defaultEnabled;
+                  const value = state ? state.featureStateValue : f.initialValue;
+                  const typeLabel =
+                    (f.type ?? "STANDARD").toUpperCase() === "STANDARD"
+                      ? "Standard"
+                      : f.type ?? "Standard";
+                  return (
+                    <div className="flag-row-box" key={f.id}>
+                      <div>
+                        <code className="pill-code">{f.name}</code>
+                      </div>
+                      <div>{typeLabel}</div>
+                      <div>
+                        <span className={`scan-status-pill ${enabled ? "ok" : "warn"}`}>
+                          <span className="status-dot" />
+                          {enabled ? "Enabled" : "Disabled"}
+                        </span>
+                      </div>
+                      <div className="muted">
+                        {value === null || value === undefined || value === "" ? "—" : (
+                          <code className="pill-code">{String(value)}</code>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
         </>

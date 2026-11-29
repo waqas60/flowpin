@@ -1,32 +1,33 @@
 import crypto from "node:crypto";
+import { createAppAuth } from "@octokit/auth-app";
 import { Octokit } from "octokit";
-import { getGitHubOAuthConfig } from "../config/env.js";
+import { getGitHubConfig, getGitHubOAuthConfig } from "../config/env.js";
 import { createFlagsmithClient } from "../integrations/flagsmith/flagsmith.client.js";
 import type {
   ConnectionsRepository,
   FlagsmithConnectionStatusDto,
   GitHubConnectionStatusDto,
 } from "../repositories/connections.repository.js";
-import { generatePkcePair } from "../utils/crypto.js";
 import {
+  ConfigurationError,
   FlagsmithApiError,
   GitHubApiError,
   UnauthorizedError,
 } from "../utils/errors.js";
 import { logger } from "../utils/logger.js";
 
-export interface OAuthStartResult {
-  authorizationUrl: string;
+export interface GitHubInstallStartResult {
+  installUrl: string;
   stateCookiePayload: string;
   frontendUrl: string;
 }
 
 export interface ConnectionsService {
   getGitHubStatus(userId: string): Promise<GitHubConnectionStatusDto>;
-  startGitHubOAuth(userId: string): OAuthStartResult;
-  completeGitHubOAuth(input: {
+  startGitHubAppInstall(userId: string): GitHubInstallStartResult;
+  completeGitHubAppInstall(input: {
     userId: string;
-    code: string;
+    installationId: number;
     state: string;
     cookiePayload: string | undefined;
   }): Promise<{ status: GitHubConnectionStatusDto; frontendUrl: string }>;
@@ -44,65 +45,66 @@ export interface ConnectionsService {
 
 export function createConnectionsService({
   connectionsRepository,
-  fetchFn = fetch,
 }: {
   connectionsRepository: ConnectionsRepository;
-  fetchFn?: typeof fetch;
 }): ConnectionsService {
   return {
     async getGitHubStatus(userId) {
       return connectionsRepository.getGitHubStatus(userId);
     },
 
-    startGitHubOAuth(userId) {
-      const oauth = getGitHubOAuthConfig();
+    startGitHubAppInstall(userId) {
+      const appSlug = (process.env.GITHUB_APP_SLUG ?? "").trim();
+      if (!appSlug) {
+        throw new ConfigurationError(
+          "Missing required environment variable: GITHUB_APP_SLUG",
+          "GITHUB_APP_SLUG_MISSING"
+        );
+      }
+
+      const frontendUrl = (process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/+$/, "");
       const state = crypto.randomBytes(24).toString("hex");
-      const { verifier, challenge } = generatePkcePair();
-
-      const params = new URLSearchParams({
-        client_id: oauth.clientId,
-        redirect_uri: oauth.callbackUrl,
-        scope: "repo read:user",
-        state,
-        code_challenge: challenge,
-        code_challenge_method: "S256",
-      });
-
       const stateCookiePayload = JSON.stringify({
         userId,
         state,
-        verifier,
         issuedAt: Date.now(),
       });
 
       return {
-        authorizationUrl: `https://github.com/login/oauth/authorize?${params.toString()}`,
+        installUrl: `https://github.com/apps/${encodeURIComponent(appSlug)}/installations/new?state=${state}`,
         stateCookiePayload,
-        frontendUrl: oauth.frontendUrl,
+        frontendUrl,
       };
     },
 
-    async completeGitHubOAuth({ userId, code, state, cookiePayload }) {
-      const oauth = getGitHubOAuthConfig();
+    async completeGitHubAppInstall({
+      userId,
+      installationId,
+      state,
+      cookiePayload,
+    }) {
+      const frontendUrl = (process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/+$/, "");
+      let resolvedFrontendUrl = frontendUrl;
+      try {
+        resolvedFrontendUrl = getGitHubOAuthConfig().frontendUrl;
+      } catch {
+        // Use FRONTEND_URL fallback when OAuth config isn't present
+      }
+
       if (!cookiePayload) {
         throw new UnauthorizedError(
-          "Missing GitHub OAuth state cookie",
-          "INVALID_OAUTH_STATE"
+          "Missing GitHub App installation state cookie",
+          "INVALID_INSTALL_STATE"
         );
       }
 
-      let parsedCookie: {
-        userId: string;
-        state: string;
-        verifier: string;
-        issuedAt: number;
-      };
+      let parsedCookie: { userId: string; state: string; issuedAt: number };
       try {
         parsedCookie = JSON.parse(cookiePayload) as typeof parsedCookie;
       } catch {
         throw new UnauthorizedError(
-          "Invalid GitHub OAuth state cookie",
-          "INVALID_OAUTH_STATE"
+          "Invalid GitHub App installation state cookie",
+          "INVALID_INSTALL_STATE"
         );
       }
 
@@ -110,85 +112,61 @@ export function createConnectionsService({
       if (
         parsedCookie.userId !== userId ||
         parsedCookie.state !== state ||
+        ageMs < 0 ||
         ageMs > 10 * 60_000
       ) {
         throw new UnauthorizedError(
-          "GitHub OAuth state validation failed or expired",
-          "INVALID_OAUTH_STATE"
+          "GitHub App installation state validation failed or expired",
+          "INVALID_INSTALL_STATE"
         );
       }
 
-      const tokenRes = await fetchFn(
-        "https://github.com/login/oauth/access_token",
-        {
-          method: "POST",
-          headers: {
-            Accept: "application/json",
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            client_id: oauth.clientId,
-            client_secret: oauth.clientSecret,
-            code,
-            redirect_uri: oauth.callbackUrl,
-            code_verifier: parsedCookie.verifier,
-          }),
-        }
-      );
+      const ghConfig = getGitHubConfig();
+      const appOctokit = new Octokit({
+        authStrategy: createAppAuth,
+        auth: {
+          appId: ghConfig.appId,
+          privateKey: ghConfig.privateKey,
+        },
+      });
 
-      if (!tokenRes.ok) {
+      let accountLogin = "github-app";
+      let accountAvatar: string | null = null;
+      let accountId: number | null = null;
+      try {
+        const instRes = await appOctokit.request(
+          "GET /app/installations/{installation_id}",
+          { installation_id: installationId }
+        );
+        const account = (instRes.data as {
+          account?: { id?: number; login?: string; avatar_url?: string };
+        }).account;
+        accountLogin = account?.login ?? accountLogin;
+        accountAvatar = account?.avatar_url ?? null;
+        accountId = account?.id ?? null;
+      } catch {
         throw new GitHubApiError(
-          "Failed to exchange GitHub OAuth authorization code",
-          502,
-          "GITHUB_OAUTH_EXCHANGE_FAILED"
+          "Unable to verify GitHub App installation",
+          404,
+          "GITHUB_INSTALLATION_NOT_FOUND"
         );
       }
-
-      const tokenData = (await tokenRes.json()) as {
-        access_token?: string;
-        refresh_token?: string;
-        expires_in?: number;
-        scope?: string;
-        error?: string;
-        error_description?: string;
-      };
-
-      if (!tokenData.access_token || tokenData.error) {
-        throw new GitHubApiError(
-          tokenData.error_description ||
-            "GitHub rejected the authorization code",
-          401,
-          "GITHUB_OAUTH_DENIED"
-        );
-      }
-
-      const octokit = new Octokit({ auth: tokenData.access_token });
-      const userRes = await octokit.request("GET /user");
-      const ghUser = userRes.data as {
-        id?: number;
-        login?: string;
-        avatar_url?: string;
-      };
 
       const status = await connectionsRepository.upsertGitHubConnection({
         userId,
-        githubUserId: ghUser.id ?? null,
-        githubLogin: ghUser.login ?? "github-user",
-        avatarUrl: ghUser.avatar_url ?? null,
-        accessToken: tokenData.access_token,
-        refreshToken: tokenData.refresh_token ?? null,
-        tokenExpiresAt: tokenData.expires_in
-          ? new Date(Date.now() + tokenData.expires_in * 1000)
-          : null,
-        scope: tokenData.scope ?? null,
+        installationId,
+        githubUserId: accountId,
+        githubLogin: accountLogin,
+        avatarUrl: accountAvatar,
       });
 
-      logger.info("github.connected", {
+      logger.info("github.app_installed", {
         userId,
-        githubLogin: status.githubLogin,
+        installationId,
+        accountLogin,
       });
 
-      return { status, frontendUrl: oauth.frontendUrl };
+      return { status, frontendUrl: resolvedFrontendUrl };
     },
 
     async disconnectGitHub(userId) {

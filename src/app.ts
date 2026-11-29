@@ -177,7 +177,9 @@ export function createApp(deps: AppDependencies = {}): Express {
     const database = await dbHealthCheck();
     let encryptionConfigured = true;
     try {
-      parseEncryptionKey(process.env.FLOWPIN_ENCRYPTION_KEY);
+      parseEncryptionKey(
+        process.env.FLOWPIN_ENCRYPTION_KEY ?? process.env.ENCRYPTION_KEY
+      );
     } catch {
       encryptionConfigured = false;
     }

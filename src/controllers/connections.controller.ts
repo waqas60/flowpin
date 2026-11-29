@@ -7,7 +7,7 @@ import {
 import type { ConnectionsService } from "../services/connections.service.js";
 import { UnauthorizedError } from "../utils/errors.js";
 
-function oauthCookieOptions() {
+function installCookieOptions() {
   const isProd = process.env.NODE_ENV === "production";
   return {
     httpOnly: true,
@@ -33,28 +33,28 @@ export function createConnectionsController(service: ConnectionsService) {
       }
     },
 
-    async startGitHubConnect(
+    startGitHubAppInstall(
       req: AuthenticatedRequest,
       res: Response,
       next: NextFunction
-    ): Promise<void> {
+    ): void {
       try {
-        const result = service.startGitHubOAuth(req.user!.id);
+        const result = service.startGitHubAppInstall(req.user!.id);
         res.cookie(
           OAUTH_STATE_COOKIE_NAME,
           result.stateCookiePayload,
-          oauthCookieOptions()
+          installCookieOptions()
         );
         res.status(200).json({
           success: true,
-          data: { authorizationUrl: result.authorizationUrl },
+          data: { installUrl: result.installUrl },
         });
       } catch (error) {
         next(error);
       }
     },
 
-    async githubCallback(
+    async githubAppInstallCallback(
       req: AuthenticatedRequest,
       res: Response,
       next: NextFunction
@@ -63,19 +63,19 @@ export function createConnectionsController(service: ConnectionsService) {
         const userId = req.user?.id;
         if (!userId) {
           throw new UnauthorizedError(
-            "Authentication required to complete GitHub connection",
+            "Authentication required to link GitHub App installation",
             "AUTHENTICATION_REQUIRED"
           );
         }
         const cookies = parseCookies(req.headers.cookie);
-        const { frontendUrl } = await service.completeGitHubOAuth({
+        const { frontendUrl } = await service.completeGitHubAppInstall({
           userId,
-          code: String(req.query.code),
+          installationId: Number(req.query.installation_id),
           state: String(req.query.state),
           cookiePayload: cookies[OAUTH_STATE_COOKIE_NAME],
         });
-        res.clearCookie(OAUTH_STATE_COOKIE_NAME, oauthCookieOptions());
-        res.redirect(302, `${frontendUrl}/?github=connected`);
+        res.clearCookie(OAUTH_STATE_COOKIE_NAME, installCookieOptions());
+        res.redirect(302, `${frontendUrl}/?github=installed`);
       } catch (error) {
         next(error);
       }
@@ -90,7 +90,7 @@ export function createConnectionsController(service: ConnectionsService) {
         await service.disconnectGitHub(req.user!.id);
         res.status(200).json({
           success: true,
-          data: { connected: false, status: "DISCONNECTED" },
+          data: { connected: false, installationId: null, status: "DISCONNECTED" },
         });
       } catch (error) {
         next(error);

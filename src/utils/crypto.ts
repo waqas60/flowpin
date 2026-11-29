@@ -37,7 +37,9 @@ export function encryptSecret(
   plaintext: string,
   env: NodeJS.ProcessEnv = process.env
 ): string {
-  const key = parseEncryptionKey(env.FLOWPIN_ENCRYPTION_KEY);
+  const key = parseEncryptionKey(
+    env.FLOWPIN_ENCRYPTION_KEY ?? env.ENCRYPTION_KEY
+  );
   const iv = crypto.randomBytes(AES_GCM_IV_BYTES);
   const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
   const encrypted = Buffer.concat([
@@ -68,7 +70,9 @@ export function decryptSecret(
   const authTag = Buffer.from(tagB64, "base64");
   const ciphertext = Buffer.from(dataB64, "base64");
 
-  const keysToTry = [parseEncryptionKey(env.FLOWPIN_ENCRYPTION_KEY)];
+  const keysToTry = [
+    parseEncryptionKey(env.FLOWPIN_ENCRYPTION_KEY ?? env.ENCRYPTION_KEY),
+  ];
   if (env.FLOWPIN_ENCRYPTION_KEY_PREVIOUS?.trim()) {
     keysToTry.push(parseEncryptionKey(env.FLOWPIN_ENCRYPTION_KEY_PREVIOUS));
   }

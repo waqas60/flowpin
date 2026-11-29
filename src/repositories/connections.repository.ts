@@ -8,6 +8,7 @@ import { decryptSecret, encryptSecret } from "../utils/crypto.js";
 
 export interface GitHubConnectionStatusDto {
   connected: boolean;
+  installationId: number | null;
   githubLogin: string | null;
   avatarUrl: string | null;
   scope: string | null;
@@ -26,7 +27,8 @@ export interface FlagsmithConnectionStatusDto {
 
 export interface DecryptedGitHubConnection {
   record: GitHubConnection;
-  accessToken: string;
+  installationId: number | null;
+  accessToken: string | null;
   refreshToken: string | null;
 }
 
@@ -38,10 +40,11 @@ export interface DecryptedFlagsmithConnection {
 export interface ConnectionsRepository {
   upsertGitHubConnection(input: {
     userId: string;
+    installationId?: number | null;
     githubUserId?: number | null;
     githubLogin: string;
     avatarUrl?: string | null;
-    accessToken: string;
+    accessToken?: string | null;
     refreshToken?: string | null;
     tokenExpiresAt?: Date | null;
     scope?: string | null;
@@ -72,6 +75,7 @@ function toGitHubStatus(
   if (!record) {
     return {
       connected: false,
+      installationId: null,
       githubLogin: null,
       avatarUrl: null,
       scope: null,
@@ -81,6 +85,7 @@ function toGitHubStatus(
   }
   return {
     connected: record.status === "CONNECTED",
+    installationId: record.installationId ?? null,
     githubLogin: record.githubLogin,
     avatarUrl: record.avatarUrl,
     scope: record.scope,
@@ -117,7 +122,9 @@ export function createConnectionsRepository(
 ): ConnectionsRepository {
   return {
     async upsertGitHubConnection(input) {
-      const encryptedAccessToken = encryptSecret(input.accessToken);
+      const encryptedAccessToken = input.accessToken
+        ? encryptSecret(input.accessToken)
+        : null;
       const encryptedRefreshToken = input.refreshToken
         ? encryptSecret(input.refreshToken)
         : null;
@@ -126,6 +133,7 @@ export function createConnectionsRepository(
       const record = await prisma.gitHubConnection.upsert({
         where: { userId: input.userId },
         update: {
+          installationId: input.installationId ?? null,
           githubUserId: input.githubUserId ?? null,
           githubLogin: input.githubLogin,
           avatarUrl: input.avatarUrl ?? null,
@@ -138,6 +146,7 @@ export function createConnectionsRepository(
         },
         create: {
           userId: input.userId,
+          installationId: input.installationId ?? null,
           githubUserId: input.githubUserId ?? null,
           githubLogin: input.githubLogin,
           avatarUrl: input.avatarUrl ?? null,
@@ -159,7 +168,10 @@ export function createConnectionsRepository(
       if (!record) return null;
       return {
         record,
-        accessToken: decryptSecret(record.encryptedAccessToken),
+        installationId: record.installationId ?? null,
+        accessToken: record.encryptedAccessToken
+          ? decryptSecret(record.encryptedAccessToken)
+          : null,
         refreshToken: record.encryptedRefreshToken
           ? decryptSecret(record.encryptedRefreshToken)
           : null,

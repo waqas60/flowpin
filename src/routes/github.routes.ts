@@ -4,7 +4,7 @@ import { createGitHubController } from "../controllers/github.controller.js";
 import { validateQuery } from "../middlewares/validate.middleware.js";
 import type { ConnectionsService } from "../services/connections.service.js";
 import type { GitHubService } from "../services/github.service.js";
-import { githubCallbackQuerySchema } from "../validators/connections.validator.js";
+import { githubInstallCallbackQuerySchema } from "../validators/connections.validator.js";
 import { optionalRepoQuerySchema } from "../validators/github.validator.js";
 
 export function createGitHubRouter(
@@ -17,11 +17,11 @@ export function createGitHubRouter(
   if (connectionsService) {
     const connController = createConnectionsController(connectionsService);
     router.get("/status", connController.githubStatus);
-    router.post("/connect", connController.startGitHubConnect);
+    router.post("/install", connController.startGitHubAppInstall);
     router.get(
-      "/callback",
-      validateQuery(githubCallbackQuerySchema),
-      connController.githubCallback
+      "/install/callback",
+      validateQuery(githubInstallCallbackQuerySchema),
+      connController.githubAppInstallCallback
     );
     router.post("/disconnect", connController.disconnectGitHub);
   }

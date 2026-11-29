@@ -12,20 +12,36 @@ export const TEST_AUTH_HEADERS: Record<string, string> = {
 export function createTestAuthService(
   user: AuthenticatedUser = {
     id: "test-user-1",
+    githubId: 10001,
+    githubUsername: "test-user",
+    githubDisplayName: "Test User",
+    githubAvatarUrl: null,
     email: "test@flowpin.dev",
-    name: "Test User",
+    onboardingCompleted: true,
   }
 ): AuthService {
   return {
-    async register() {
-      return { user, sessionToken: "test-session-token", expiresAt: new Date(Date.now() + 3600_000) };
+    startGitHubOAuth() {
+      return {
+        authorizationUrl: "https://github.com/login/oauth/authorize?state=test",
+        stateCookiePayload: JSON.stringify({ state: "test", verifier: "v", issuedAt: Date.now() }),
+        frontendUrl: "http://localhost:5173",
+      };
     },
-    async login() {
-      return { user, sessionToken: "test-session-token", expiresAt: new Date(Date.now() + 3600_000) };
+    async completeGitHubOAuth() {
+      return {
+        user,
+        sessionToken: "test-session-token",
+        expiresAt: new Date(Date.now() + 3600_000),
+        frontendUrl: "http://localhost:5173",
+      };
     },
     async logout() {},
     async authenticateSession(token) {
       return token === "test-session-token" ? user : null;
+    },
+    async completeOnboarding() {
+      return { ...user, onboardingCompleted: true };
     },
   };
 }
@@ -126,10 +142,18 @@ export function dispatchRequest<T = Record<string, unknown>>(
       }
       res.headersSent = true;
       const rawBody = Buffer.concat(chunks).toString("utf8");
+      let parsedBody: unknown = null;
+      if (rawBody) {
+        try {
+          parsedBody = JSON.parse(rawBody);
+        } catch {
+          parsedBody = rawBody;
+        }
+      }
       resolve({
         status: res.statusCode,
         headers: responseHeaders,
-        body: (rawBody ? JSON.parse(rawBody) : null) as T,
+        body: parsedBody as T,
       });
     };
 

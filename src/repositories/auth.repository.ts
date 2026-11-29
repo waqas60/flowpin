@@ -5,14 +5,18 @@ export interface SessionWithUser extends Session {
   user: User;
 }
 
+export interface UpsertGitHubUserInput {
+  githubId: number;
+  githubUsername: string;
+  githubDisplayName: string | null;
+  githubAvatarUrl: string | null;
+  email: string | null;
+}
+
 export interface AuthRepository {
-  createUser(input: {
-    email: string;
-    name: string;
-    passwordHash: string;
-  }): Promise<User>;
-  findUserByEmail(email: string): Promise<User | null>;
+  upsertGitHubUser(input: UpsertGitHubUserInput): Promise<User>;
   findUserById(id: string): Promise<User | null>;
+  markOnboardingComplete(userId: string): Promise<User>;
   createSession(input: {
     userId: string;
     tokenHash: string;
@@ -26,22 +30,37 @@ export function createAuthRepository(
   prisma: PrismaClient = getPrismaClient()
 ): AuthRepository {
   return {
-    async createUser(input) {
-      return prisma.user.create({
-        data: {
+    async upsertGitHubUser(input) {
+      return prisma.user.upsert({
+        where: { githubId: input.githubId },
+        update: {
+          githubUsername: input.githubUsername,
+          githubDisplayName: input.githubDisplayName,
+          githubAvatarUrl: input.githubAvatarUrl,
           email: input.email,
-          name: input.name,
-          passwordHash: input.passwordHash,
+          lastLoginAt: new Date(),
+        },
+        create: {
+          githubId: input.githubId,
+          githubUsername: input.githubUsername,
+          githubDisplayName: input.githubDisplayName,
+          githubAvatarUrl: input.githubAvatarUrl,
+          email: input.email,
+          onboardingCompleted: false,
+          lastLoginAt: new Date(),
         },
       });
     },
 
-    async findUserByEmail(email) {
-      return prisma.user.findUnique({ where: { email } });
-    },
-
     async findUserById(id) {
       return prisma.user.findUnique({ where: { id } });
+    },
+
+    async markOnboardingComplete(userId) {
+      return prisma.user.update({
+        where: { id: userId },
+        data: { onboardingCompleted: true },
+      });
     },
 
     async createSession(input) {

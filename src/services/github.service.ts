@@ -1,3 +1,4 @@
+import { getGitHubConfig } from "../config/env.js";
 import {
   createGitHubClient,
   type GitHubClient,
@@ -143,15 +144,33 @@ export function createGitHubService({
       const conn = await connectionsRepository.getGitHubConnection(userId);
       if (!conn || conn.record.status !== "CONNECTED") {
         throw new UnauthorizedError(
-          "GitHub is not connected. Connect your GitHub account first.",
+          "GitHub App is not installed. Install the FlowPin GitHub App to access repositories.",
           "GITHUB_NOT_CONNECTED"
         );
       }
       await connectionsRepository.touchGitHubSync(userId);
-      return createGitHubService({
-        client: createGitHubClient({ accessToken: conn.accessToken }),
-        repositoryRepo,
-      });
+
+      if (conn.installationId) {
+        const baseConfig = getGitHubConfig();
+        return createGitHubService({
+          client: createGitHubClient({
+            config: { ...baseConfig, installationId: conn.installationId },
+          }),
+          repositoryRepo,
+        });
+      }
+
+      if (conn.accessToken) {
+        return createGitHubService({
+          client: createGitHubClient({ accessToken: conn.accessToken }),
+          repositoryRepo,
+        });
+      }
+
+      throw new UnauthorizedError(
+        "GitHub App installation is incomplete. Please reinstall the GitHub App.",
+        "GITHUB_NOT_CONNECTED"
+      );
     },
   };
 }

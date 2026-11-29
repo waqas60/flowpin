@@ -1,11 +1,16 @@
 export interface AuthUser {
   id: string;
-  email: string;
-  name: string;
+  githubId: number;
+  githubUsername: string;
+  githubDisplayName: string | null;
+  githubAvatarUrl: string | null;
+  email: string | null;
+  onboardingCompleted: boolean;
 }
 
 export interface GitHubConnectionStatus {
   connected: boolean;
+  installationId: number | null;
   githubLogin: string | null;
   avatarUrl: string | null;
   scope: string | null;

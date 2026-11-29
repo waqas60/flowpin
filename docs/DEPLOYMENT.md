@@ -4,13 +4,13 @@
 
 Never commit `.env` or `keys/*.pem`.
 
-Generate a 256-bit AES-GCM encryption key for storing per-user GitHub and Flagsmith credentials at rest:
+Generate a 256-bit AES-GCM encryption key for storing per-user Flagsmith credentials at rest:
 
 ```bash
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ```
 
-Set the output as `FLOWPIN_ENCRYPTION_KEY`. To rotate keys without invalidating existing connections, set the new key in `FLOWPIN_ENCRYPTION_KEY` and keep the old key in `FLOWPIN_ENCRYPTION_KEY_PREVIOUS` until users reconnect or re-encrypt.
+Set the output as `FLOWPIN_ENCRYPTION_KEY`. To rotate keys without invalidating existing connections, set the new key in `FLOWPIN_ENCRYPTION_KEY` and keep the old key in `FLOWPIN_ENCRYPTION_KEY_PREVIOUS`.
 
 ## 2. Database & Prisma Migrations
 
@@ -35,18 +35,23 @@ Serve `frontend/dist/` via a CDN or reverse proxy (Nginx / Caddy / Cloudflare) a
 
 - Run FlowPin behind HTTPS in production.
 - Set `NODE_ENV=production` (automatically enables `trust proxy` and `Secure` HTTP-only cookies).
-- Set `CORS_ORIGIN` and `FRONTEND_URL` to your exact frontend HTTPS origin (e.g. `https://app.flowpin.example.com`).
+- Set `CORS_ORIGIN`, `FRONTEND_URL`, and `APP_BASE_URL` to your exact HTTPS origins.
 
-## 5. GitHub OAuth & Webhook Configuration
+## 5. GitHub OAuth App (User Sign-In) vs. GitHub App (Repository Access)
 
-1. In your GitHub App or GitHub OAuth App settings:
-   - **Callback URL**: `https://api.flowpin.example.com/api/integrations/github/callback`
-   - **Webhook URL**: `https://api.flowpin.example.com/api/webhooks/github`
-   - **Webhook Secret**: Must match `GITHUB_WEBHOOK_SECRET` in `.env` verbatim.
-   - **Permissions / Scopes**: `repo`, `read:user` (or Contents: Read, Metadata: Read).
-2. Set `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `GITHUB_OAUTH_CALLBACK_URL`.
+FlowPin intentionally separates user authentication from repository access:
+
+1. **GitHub OAuth App (Authentication)**:
+   - Create a GitHub OAuth App in GitHub Developer Settings.
+   - Set **Authorization callback URL** to: `https://api.flowpin.example.com/api/auth/github/callback`.
+   - Set `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`, and `GITHUB_OAUTH_CALLBACK_URL`.
+2. **GitHub App (Repository Access & Webhooks)**:
+   - Set **Setup URL (Post-installation)** to: `https://api.flowpin.example.com/api/integrations/github/install/callback`.
+   - Set **Webhook URL** to: `https://api.flowpin.example.com/api/webhooks/github` with `GITHUB_WEBHOOK_SECRET`.
+   - Grant read-only **Contents** and **Metadata** permissions.
+   - Set `GITHUB_APP_SLUG`, `GITHUB_APP_ID`, and `GITHUB_PRIVATE_KEY_PATH`.
 
 ## 6. Health & Readiness Checks
 
 - `GET /health` — Liveness + PostgreSQL connection check (`200` / `503`).
-- `GET /ready` — Readiness check verifying both PostgreSQL connectivity and valid `FLOWPIN_ENCRYPTION_KEY` configuration (`200` / `503`).
+- `GET /ready` — Readiness check verifying PostgreSQL connectivity and valid `FLOWPIN_ENCRYPTION_KEY` configuration (`200` / `503`).
