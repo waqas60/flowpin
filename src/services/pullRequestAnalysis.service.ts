@@ -4,7 +4,6 @@ import {
   extractUnsupportedDynamicCalls,
   isSupportedSourceFile,
 } from "../utils/codeAnalyzer.js";
-import type { FlagsmithFeatureDto } from "../types/flagsmith.js";
 import type { GitHubClient } from "../integrations/github/github.client.js";
 import type { FlagsmithService } from "./flagsmith.service.js";
 
@@ -298,7 +297,7 @@ export async function analyzeAndReportPullRequest(
     flagsmithService: Pick<FlagsmithService, "getFeatures">;
   }
 ): Promise<{ analysis: PullRequestAnalysisResult; checkUrl: string }> {
-  const { client, owner, repo, pullNumber, headSha } = input;
+  const { client, owner, repo, headSha } = input;
   if (!client.createCheckRun) {
     throw new Error("GitHub client does not support publishing check runs");
   }
