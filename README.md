@@ -38,97 +38,32 @@ FlowPin enforces a **deterministic, human-in-the-loop cleanup pipeline**:
 ## Architecture
 
 ```mermaid
-flowchart TD
-    User["Developer (Browser)"] -->|HTTPS / Session Cookie| UI["React + Vite Dashboard (frontend/)"]
-    UI -->|REST API + CSRF Header| API["Express 5 API (src/routes/)"]
+---
+config:
+  look: handDrawn
+  theme: neutral
+---
+flowchart LR
+    Dev(["Developer\n(Browser)"]) -->|"1. Login & Review Diff"| UI["React + Vite UI\n(frontend/)"]
+    UI -->|"2. REST + CSRF Cookie"| API["Express 5 API\n(Auth · Rate Limit · AES-256-GCM)"]
 
-    subgraph Backend["FlowPin Backend (src/)"]
-        API --> Auth["Auth & Security Middleware\n(GitHub OAuth PKCE, Rate Limit, IDOR)"]
-        Auth --> Enc["AES-256-GCM Credential Vault\n(connections.service)"]
-        Auth --> ScanJob["Durable ScanJob Queue\n(scanJob.service)"]
-        Auth --> Scanner["Static Code Scanner & Impact\n(scanner.service, impact.service)"]
-        Scanner --> Stale["Stale & Unused Analyzer\n(staleFlags.service)"]
-        Stale --> AI["AI Proposal Service\n(ai.service + groqAiClient)"]
-        AI --> Validator["Proposal Grounding & Syntax Validator\n(proposalValidation.service)"]
-        Validator --> PR["PR Service\n(pr.service)"]
+    subgraph Core["FlowPin Core Pipeline (src/services/)"]
+        direction TB
+        Scanner["Code Scanner & Impact Graph\n(scanner + impact.service)"]
+        Stale["Stale & Unused Detector\n(staleFlags.service)"]
+        AI["AI Proposal & Validator\n(ai + proposalValidation.service)"]
+        PR["Human-Approved PR Service\n(pr.service)"]
+        Scanner --> Stale --> AI --> PR
     end
 
-    subgraph Data["Persistence"]
-        DB[("PostgreSQL + Prisma\nUsers, Connections, Scans,\nFlagReferences, Proposals, Jobs")]
-    end
+    API --> Core
+    Core <-->|"Persist Scans, Flags,\nProposals & Jobs"| DB[("PostgreSQL\n(Prisma)")]
 
-    subgraph External["External Services"]
-        GH["GitHub App & REST / Git Data API\n(Trees, Blobs, Commits, PRs, Webhooks)"]
-        FS["Flagsmith Management API\n(Projects, Environments, Features, States)"]
-        Groq["Groq API\n(llama-3.3-70b-versatile JSON mode)"]
-    end
-
-    Enc <--> DB
-    ScanJob <--> DB
-    Scanner <--> DB
-    AI <--> DB
-    PR <--> DB
-
-    Scanner <-->|Read Repo Tree & Files| GH
-    PR -->|Create Branch, Commit & PR| GH
-    GH -->|Push & PR Webhooks| API
-    Scanner <-->|Fetch Flags & Env States| FS
-    AI <-->|Single-Flag Context Prompt| Groq
+    Scanner <-->|"Read Repo Tree & Files"| GH["GitHub App\n(Octokit + Webhooks)"]
+    PR -->|"Create Branch, Commit & PR"| GH
+    Scanner <-->|"Read Flags & Env States"| FS["Flagsmith API"]
+    AI <-->|"Single-Flag Cleanup Prompt"| Groq["Groq AI\n(llama-3.3-70b-versatile)"]
 ```
-
----
-
-## Key Features
-
-- **Multi-User Auth & Credential Isolation:** GitHub OAuth PKCE login with `HttpOnly` sessions and per-user AES-256-GCM encrypted storage for GitHub App installations and Flagsmith API tokens (supports key rotation via `FLOWPIN_ENCRYPTION_KEY_PREVIOUS`).
-- **Explainable Scan Reports:** Plain-language scan summaries, matched vs. unmatched reference breakdown, dynamic flag call warnings, and interactive direct vs. inferred dependency impact graphs.
-- **Durable Scan Queue & Webhooks:** PostgreSQL-backed `ScanJob` queue with bounded retries and GitHub webhook HMAC-SHA256 verification + delivery deduplication.
-- **Groq AI Cleanup Workflow:** Bounded context budget (~24,000 chars), one flag per request, retry with `Retry-After` handling, unified diff generation, and strict validation.
-- **Built-in Demo Mode & Playground:** Run FlowPin locally with zero external accounts or database using `DEMO_MODE=true`, and test scanning against the included `playground/checkout-app/` sample app.
-
----
-
-## Project Structure
-
-```text
-flowpin/
-├── src/
-│   ├── config/          # Zod-validated env config & Prisma client
-│   ├── controllers/     # Express route handlers
-│   ├── demo/            # In-memory fake clients & seed repo for DEMO_MODE
-│   ├── integrations/    # GitHub (Octokit), Flagsmith, and Groq AI clients
-│   ├── middlewares/     # Auth, CSRF, rate limiting, error handling, validation
-│   ├── repositories/    # Prisma data-access layer
-│   ├── routes/          # API routes (auth, github, flagsmith, scans, proposals, webhooks, workflow)
-│   ├── services/        # Scanner, impact graph, stale detection, AI, validation, PR, scan jobs
-│   └── utils/           # Static code analyzer, AES-256-GCM crypto, logger, errors
-├── frontend/
-│   └── src/
-│       ├── api/         # Typed fetch client (flowpinApi.ts)
-│       └── components/  # Dashboard, ScanReportPanel, ProposalReviewPanel, GitHub/Flagsmith UI
-├── prisma/              # PostgreSQL schema & migrations
-├── playground/          # Built-in sample app (checkout-app) for testing flag scans
-├── tests/               # Unit, route, security, fixture, and workflow tests
-└── scripts/             # Demo runner script (demo.mjs)
-```
-
----
-
-## Environment Variables
-
-Copy `.env.example` to `.env` and configure the required values:
-
-| Variable | Description |
-| --- | --- |
-| `PORT` | Backend server port (default `3000`) |
-| `APP_BASE_URL` / `FRONTEND_URL` / `CORS_ORIGIN` | Backend & Vite frontend URLs |
-| `DATABASE_URL` | PostgreSQL connection string for Prisma |
-| `FLOWPIN_ENCRYPTION_KEY` | 64-char hex (32-byte) key for AES-256-GCM credential encryption |
-| `GITHUB_OAUTH_CLIENT_ID` / `GITHUB_OAUTH_CLIENT_SECRET` / `GITHUB_OAUTH_CALLBACK_URL` | GitHub OAuth app credentials for user login |
-| `GITHUB_APP_SLUG` / `GITHUB_APP_ID` / `GITHUB_PRIVATE_KEY_PATH` / `GITHUB_WEBHOOK_SECRET` | GitHub App credentials for repo scanning, webhooks, and PR creation (requires `Contents: Read & write` and `Pull requests: Read & write`) |
-| `GROQ_API_KEY` | Groq API key for AI cleanup proposals |
-| `AI_MODEL` | Groq model ID (default `llama-3.3-70b-versatile`) |
-| `DEMO_MODE` | Set `true` to run with in-memory demo data and fake GitHub/Flagsmith/AI clients |
 
 ---
 
@@ -149,18 +84,4 @@ npm run frontend:dev
 
 # Or run zero-config Demo Mode (no PostgreSQL or API keys required)
 npm run demo
-
-# Typecheck, test, and build
-npm run typecheck
-npm test
-npm run frontend:build
 ```
-
----
-
-## Known Limitations
-
-- **Regex-Based Static Scanner:** Detects explicit single-line flag calls (e.g., `flagsmith.hasFeature("flag")`, `hasFeature("flag")`); dynamic variable flag names are surfaced as warnings rather than resolved.
-- **Scan Caps:** Scans up to **100** source files and skips files larger than **200 KB**, binaries, and default test/build/fixture directories.
-- **Static Relative Imports:** Dependency impact analysis resolves relative ES imports, CommonJS `require`, `@/` aliases, and Python relative imports; dynamic imports and runtime DI are not resolved.
-- **Syntax-Only Validation:** AI cleanup proposals are validated for grounded file paths, exact snippet matching, and valid syntax; FlowPin does not execute target repository test suites by default.
