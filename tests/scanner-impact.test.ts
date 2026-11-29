@@ -209,6 +209,8 @@ describe("Scanner & dependency impact API routes", () => {
           status: "PENDING",
           filesScanned: 0,
           filesSkipped: 0,
+          skippedBreakdown: { excluded: 0, tooLarge: 0, overCap: 0 },
+          flagsmithStatus: "not_connected",
           truncated: false,
           errorMessage: null,
           totalReferences: 0,
@@ -218,6 +220,9 @@ describe("Scanner & dependency impact API routes", () => {
           completedAt: null,
           results: [],
           dependencies: [],
+          dynamicWarnings: [],
+          unusedFlags: [],
+          staleCandidates: [],
         });
         return {
           id,
@@ -263,9 +268,29 @@ describe("Scanner & dependency impact API routes", () => {
       },
     };
 
-    process.env.FLAGSMITH_PROJECT_ID = "42";
     const scannerService = createScannerService({
       githubService: createGitHubService({ client: githubClient, repositoryRepo }),
+      flagsmithService: {
+        async getFeatures() {
+          return [
+            {
+              id: 7,
+              name: "new_checkout",
+              description: null,
+              type: "STANDARD",
+              defaultEnabled: false,
+              initialValue: null,
+              createdDate: null,
+              project: 42,
+              isArchived: false,
+              tags: [],
+            },
+          ];
+        },
+        async getEnvironments() {
+          return [];
+        },
+      } as never,
       flagsmithRepository,
       repositoryRepo,
       scanRepository,

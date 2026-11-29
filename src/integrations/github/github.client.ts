@@ -29,12 +29,15 @@ export interface RawGitHubBranch {
 }
 
 export interface OctokitLike {
-  request(route: string, params?: Record<string, unknown>): Promise<{ data: unknown }>;
+  request(
+    route: string,
+    params?: Record<string, unknown>
+  ): Promise<{ data: unknown; headers?: Record<string, string | number | undefined> }>;
 }
 
 export type OctokitFactory = (config: GitHubConfig) => Promise<OctokitLike>;
 
-function mapGitHubError(error: unknown): GitHubApiError {
+function mapGitHubError(error: unknown, isWrite = false): GitHubApiError {
   const errObj = error as { status?: number; response?: { status?: number } };
   const status = errObj?.status ?? errObj?.response?.status;
 
@@ -46,6 +49,13 @@ function mapGitHubError(error: unknown): GitHubApiError {
     );
   }
   if (status === 403) {
+    if (isWrite) {
+      return new GitHubApiError(
+        "GitHub denied write access: ensure the FlowPin GitHub App has 'contents: write' and 'pull_requests: write' permissions.",
+        403,
+        "GITHUB_WRITE_FORBIDDEN"
+      );
+    }
     return new GitHubApiError(
       "GitHub access denied: insufficient App permissions or rate limit exceeded",
       403,
@@ -53,6 +63,13 @@ function mapGitHubError(error: unknown): GitHubApiError {
     );
   }
   if (status === 404) {
+    if (isWrite) {
+      return new GitHubApiError(
+        "GitHub write target not found or inaccessible: verify repository access and GitHub App permissions ('contents: write', 'pull_requests: write').",
+        404,
+        "GITHUB_WRITE_NOT_FOUND"
+      );
+    }
     return new GitHubApiError(
       "GitHub repository, branch, or installation was not found",
       404,
@@ -127,16 +144,80 @@ export interface GitHubClient {
     path: string;
     ref: string;
   }): Promise<string>;
+  getRef(params: { owner: string; repo: string; ref: string }): Promise<{ sha: string }>;
+  createBranch(params: {
+    owner: string;
+    repo: string;
+    branch: string;
+    sha: string;
+  }): Promise<void>;
+  commitFiles(params: {
+    owner: string;
+    repo: string;
+    branch: string;
+    baseCommitSha: string;
+    message: string;
+    files: Array<{ path: string; content: string }>;
+  }): Promise<{ commitSha: string }>;
+  findOpenPullRequest(params: {
+    owner: string;
+    repo: string;
+    head: string;
+    base: string;
+  }): Promise<{ number: number; htmlUrl: string } | null>;
+  createPullRequest(params: {
+    owner: string;
+    repo: string;
+    title: string;
+    body: string;
+    head: string;
+    base: string;
+  }): Promise<{ number: number; htmlUrl: string }>;
+  deleteBranch(params: { owner: string; repo: string; branch: string }): Promise<void>;
+  getRepositoryInstallation?(params: {
+    owner: string;
+    repo: string;
+  }): Promise<{ id: number; permissions: Record<string, string>; repositorySelection: string }>;
+}
+
+const MAX_RATE_LIMIT_RETRIES = 2;
+const MAX_RETRY_AFTER_MS = 10_000;
+
+function parseRetryAfterMs(error: unknown): number | null {
+  const errObj = error as {
+    status?: number;
+    response?: {
+      status?: number;
+      headers?: Record<string, string | number | undefined>;
+    };
+  };
+  const status = errObj?.status ?? errObj?.response?.status;
+  const headers = errObj?.response?.headers;
+  const retryAfterRaw = headers?.["retry-after"];
+  const remaining = headers?.["x-ratelimit-remaining"];
+
+  if (status === 429 || (status === 403 && (retryAfterRaw !== undefined || remaining === "0"))) {
+    if (retryAfterRaw !== undefined) {
+      const seconds = Number(retryAfterRaw);
+      if (Number.isFinite(seconds) && seconds >= 0) {
+        return Math.min(seconds * 1000, MAX_RETRY_AFTER_MS);
+      }
+    }
+    return 1000;
+  }
+  return null;
 }
 
 export function createGitHubClient({
   config = null,
   accessToken = null,
   octokitFactory = defaultOctokitFactory,
+  sleepFn = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms)),
 }: {
   config?: GitHubConfig | null;
   accessToken?: string | null;
   octokitFactory?: OctokitFactory;
+  sleepFn?: (ms: number) => Promise<void>;
 } = {}): GitHubClient {
   let cachedOctokit: OctokitLike | null = null;
 
@@ -172,19 +253,28 @@ export function createGitHubClient({
 
   async function runRequest<T>(
     route: string,
-    params?: Record<string, unknown>
+    params?: Record<string, unknown>,
+    { isWrite = false }: { isWrite?: boolean } = {}
   ): Promise<T> {
     const octokit = await getOctokit();
-    try {
-      const response = await octokit.request(route, params);
-      return response.data as T;
-    } catch (error) {
-      const status = (error as { status?: number })?.status;
-      if (status === 401) {
-        cachedOctokit = null;
+    for (let attempt = 0; attempt <= MAX_RATE_LIMIT_RETRIES; attempt += 1) {
+      try {
+        const response = await octokit.request(route, params);
+        return response.data as T;
+      } catch (error) {
+        const status = (error as { status?: number })?.status;
+        if (status === 401) {
+          cachedOctokit = null;
+        }
+        const retryMs = parseRetryAfterMs(error);
+        if (retryMs !== null && attempt < MAX_RATE_LIMIT_RETRIES) {
+          await sleepFn(retryMs);
+          continue;
+        }
+        throw mapGitHubError(error, isWrite);
       }
-      throw mapGitHubError(error);
     }
+    throw new GitHubApiError("Failed to communicate with GitHub API", 502, "GITHUB_NETWORK_ERROR");
   }
 
   return {
@@ -310,6 +400,150 @@ export function createGitHubClient({
       }
 
       return data.content;
+    },
+
+    async getRef({ owner, repo, ref }) {
+      const data = await runRequest<{ object?: { sha?: string } }>(
+        "GET /repos/{owner}/{repo}/git/ref/{ref}",
+        { owner, repo, ref }
+      );
+      const sha = data.object?.sha;
+      if (!sha) {
+        throw new GitHubApiError("GitHub ref SHA missing", 502, "GITHUB_INVALID_RESPONSE");
+      }
+      return { sha };
+    },
+
+    async createBranch({ owner, repo, branch, sha }) {
+      await runRequest(
+        "POST /repos/{owner}/{repo}/git/refs",
+        { owner, repo, ref: `refs/heads/${branch}`, sha },
+        { isWrite: true }
+      );
+    },
+
+    async commitFiles({ owner, repo, branch, baseCommitSha, message, files }) {
+      const baseCommit = await runRequest<{ tree?: { sha?: string } }>(
+        "GET /repos/{owner}/{repo}/git/commits/{commit_sha}",
+        { owner, repo, commit_sha: baseCommitSha },
+        { isWrite: true }
+      );
+      const baseTreeSha = baseCommit.tree?.sha;
+      if (!baseTreeSha) {
+        throw new GitHubApiError("Base commit tree SHA missing", 502, "GITHUB_INVALID_RESPONSE");
+      }
+
+      const treeItems: Array<{ path: string; mode: string; type: string; sha: string }> = [];
+      const baseTree = await runRequest<{
+        tree?: Array<{ path?: string; mode?: string; type?: string }>;
+      }>(
+        "GET /repos/{owner}/{repo}/git/trees/{tree_sha}",
+        { owner, repo, tree_sha: baseTreeSha, recursive: "1" },
+        { isWrite: true }
+      );
+      const baseModes = new Map(
+        (baseTree.tree ?? [])
+          .filter((item) => typeof item.path === "string")
+          .map((item) => [item.path as string, item.mode || "100644"])
+      );
+      for (const file of files) {
+        const blob = await runRequest<{ sha: string }>(
+          "POST /repos/{owner}/{repo}/git/blobs",
+          {
+            owner,
+            repo,
+            content: Buffer.from(file.content, "utf8").toString("base64"),
+            encoding: "base64",
+          },
+          { isWrite: true }
+        );
+        treeItems.push({
+          path: file.path,
+          mode: baseModes.get(file.path) ?? "100644",
+          type: "blob",
+          sha: blob.sha,
+        });
+      }
+
+      const newTree = await runRequest<{ sha: string }>(
+        "POST /repos/{owner}/{repo}/git/trees",
+        {
+          owner,
+          repo,
+          base_tree: baseTreeSha,
+          tree: treeItems,
+        },
+        { isWrite: true }
+      );
+
+      const newCommit = await runRequest<{ sha: string }>(
+        "POST /repos/{owner}/{repo}/git/commits",
+        {
+          owner,
+          repo,
+          message,
+          tree: newTree.sha,
+          parents: [baseCommitSha],
+        },
+        { isWrite: true }
+      );
+
+      await runRequest(
+        "PATCH /repos/{owner}/{repo}/git/refs/heads/{ref}",
+        {
+          owner,
+          repo,
+          ref: branch,
+          sha: newCommit.sha,
+        },
+        { isWrite: true }
+      );
+
+      return { commitSha: newCommit.sha };
+    },
+
+    async findOpenPullRequest({ owner, repo, head, base }) {
+      const pulls = await runRequest<Array<{ number: number; html_url: string }>>(
+        "GET /repos/{owner}/{repo}/pulls",
+        {
+          owner,
+          repo,
+          state: "open",
+          head,
+          base,
+        }
+      );
+      const first = Array.isArray(pulls) ? pulls[0] : undefined;
+      return first ? { number: first.number, htmlUrl: first.html_url } : null;
+    },
+
+    async createPullRequest({ owner, repo, title, body, head, base }) {
+      const pr = await runRequest<{ number: number; html_url: string }>(
+        "POST /repos/{owner}/{repo}/pulls",
+        { owner, repo, title, body, head, base },
+        { isWrite: true }
+      );
+      return { number: pr.number, htmlUrl: pr.html_url };
+    },
+
+    async deleteBranch({ owner, repo, branch }) {
+      await runRequest(
+        "DELETE /repos/{owner}/{repo}/git/refs/heads/{ref}",
+        { owner, repo, ref: branch },
+        { isWrite: true }
+      );
+    },
+    async getRepositoryInstallation({ owner, repo }) {
+      const data = await runRequest<{
+        id: number;
+        permissions?: Record<string, string>;
+        repository_selection?: string;
+      }>("GET /repos/{owner}/{repo}/installation", { owner, repo });
+      return {
+        id: data.id,
+        permissions: data.permissions ?? {},
+        repositorySelection: data.repository_selection ?? "selected",
+      };
     },
   };
 }

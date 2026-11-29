@@ -53,6 +53,10 @@ export interface ConnectionsRepository {
   getGitHubStatus(userId: string): Promise<GitHubConnectionStatusDto>;
   touchGitHubSync(userId: string): Promise<void>;
   deleteGitHubConnection(userId: string): Promise<void>;
+  findUserIdsByGitHubInstallation(
+    installationId?: number | null,
+    ownerLogin?: string
+  ): Promise<string[]>;
 
   upsertFlagsmithConnection(input: {
     userId: string;
@@ -254,6 +258,26 @@ export function createConnectionsRepository(
 
     async deleteFlagsmithConnection(userId) {
       await prisma.flagsmithConnection.deleteMany({ where: { userId } });
+    },
+
+    async findUserIdsByGitHubInstallation(installationId, ownerLogin) {
+      if (installationId && Number.isInteger(installationId) && installationId > 0) {
+        const rows = await prisma.gitHubConnection.findMany({
+          where: { installationId, status: "CONNECTED" },
+          select: { userId: true },
+        });
+        if (rows.length > 0) {
+          return rows.map((r) => r.userId);
+        }
+      }
+      if (ownerLogin) {
+        const rows = await prisma.gitHubConnection.findMany({
+          where: { githubLogin: ownerLogin, status: "CONNECTED" },
+          select: { userId: true },
+        });
+        return rows.map((r) => r.userId);
+      }
+      return [];
     },
   };
 }

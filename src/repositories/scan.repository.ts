@@ -7,19 +7,30 @@ import type {
   ScanResult,
 } from "@prisma/client";
 import { getPrismaClient } from "../config/database.js";
-import type { ScanDetailDto, ScanSummaryDto } from "../types/scan.js";
+import type {
+  DynamicFlagWarning,
+  FlagsmithScanStatus,
+  ScanDetailDto,
+  ScanSummaryDto,
+  SkippedBreakdown,
+  StaleFlagCandidate,
+  UnusedFlagCandidate,
+} from "../types/scan.js";
 
 export interface CreateScanInput {
   userId?: string;
   repositoryId: number;
   branch: string;
   commitSha: string;
+  scanPath?: string;
 }
 
 export interface SaveScanOutcomeInput {
   scanId: string;
   filesScanned: number;
   filesSkipped: number;
+  skippedBreakdown?: SkippedBreakdown;
+  flagsmithStatus?: FlagsmithScanStatus;
   truncated: boolean;
   results: Array<{
     featureFlagId: number | null;
@@ -35,6 +46,10 @@ export interface SaveScanOutcomeInput {
     targetFile: string;
     importType: string;
   }>;
+  dynamicWarnings?: DynamicFlagWarning[];
+  unusedFlags?: UnusedFlagCandidate[];
+  staleCandidates?: StaleFlagCandidate[];
+  scanPath?: string;
 }
 
 export interface ScanRepository {
@@ -60,6 +75,32 @@ type ScanWithDetails = Scan & {
   dependencies: DependencyEdge[];
 };
 
+function parseSkippedBreakdown(
+  raw: Prisma.JsonValue | null | undefined,
+  fallbackTotal: number
+): SkippedBreakdown {
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    const rec = raw as Record<string, unknown>;
+    return {
+      excluded: Number(rec.excluded ?? 0),
+      tooLarge: Number(rec.tooLarge ?? 0),
+      overCap: Number(rec.overCap ?? 0),
+    };
+  }
+  return { excluded: fallbackTotal, tooLarge: 0, overCap: 0 };
+}
+
+function parseFlagsmithStatus(raw: string | null | undefined): FlagsmithScanStatus {
+  if (raw === "connected" || raw === "not_connected" || raw === "unavailable") {
+    return raw;
+  }
+  return "not_connected";
+}
+
+function parseJsonArray<T>(raw: Prisma.JsonValue | null | undefined): T[] {
+  return Array.isArray(raw) ? (raw as unknown as T[]) : [];
+}
+
 function formatScanSummary(record: ScanWithCounts): ScanSummaryDto {
   const totalReferences = record.results.length;
   const matchedReferences = record.results.filter((r) => r.matched).length;
@@ -72,6 +113,8 @@ function formatScanSummary(record: ScanWithCounts): ScanSummaryDto {
     status: record.status,
     filesScanned: record.filesScanned,
     filesSkipped: record.filesSkipped,
+    skippedBreakdown: parseSkippedBreakdown(record.skippedBreakdown, record.filesSkipped),
+    flagsmithStatus: parseFlagsmithStatus(record.flagsmithStatus),
     truncated: record.truncated,
     errorMessage: record.errorMessage,
     totalReferences,
@@ -79,6 +122,10 @@ function formatScanSummary(record: ScanWithCounts): ScanSummaryDto {
     unmatchedReferences: totalReferences - matchedReferences,
     createdAt: record.createdAt.toISOString(),
     completedAt: record.completedAt ? record.completedAt.toISOString() : null,
+    scanPath: (record as Scan & { scanPath?: string | null }).scanPath ?? null,
+    scopeLimitedNote: (record as Scan & { scanPath?: string | null }).scanPath
+      ? `Scanned only ${(record as Scan & { scanPath?: string | null }).scanPath}; flags used elsewhere in the repo are not counted.`
+      : null,
   };
 }
 
@@ -101,6 +148,9 @@ function formatScanDetail(record: ScanWithDetails): ScanDetailDto {
       targetFile: d.targetFile,
       importType: d.importType,
     })),
+    dynamicWarnings: parseJsonArray<DynamicFlagWarning>(record.dynamicWarnings),
+    unusedFlags: parseJsonArray<UnusedFlagCandidate>(record.unusedFlags),
+    staleCandidates: parseJsonArray<StaleFlagCandidate>(record.staleCandidates),
   };
 }
 
@@ -115,6 +165,7 @@ export function createScanRepository(
           repositoryId: input.repositoryId,
           branch: input.branch,
           commitSha: input.commitSha,
+          scanPath: input.scanPath ?? null,
           status: "PENDING",
         },
       });
@@ -160,7 +211,17 @@ export function createScanRepository(
             status: "COMPLETED",
             filesScanned: input.filesScanned,
             filesSkipped: input.filesSkipped,
+            skippedBreakdown: (input.skippedBreakdown ?? {
+              excluded: input.filesSkipped,
+              tooLarge: 0,
+              overCap: 0,
+            }) as unknown as Prisma.InputJsonValue,
+            flagsmithStatus: input.flagsmithStatus ?? "not_connected",
             truncated: input.truncated,
+            dynamicWarnings: (input.dynamicWarnings ?? []) as unknown as Prisma.InputJsonValue,
+            unusedFlags: (input.unusedFlags ?? []) as unknown as Prisma.InputJsonValue,
+            staleCandidates: (input.staleCandidates ?? []) as unknown as Prisma.InputJsonValue,
+            scanPath: input.scanPath ?? null,
             completedAt: new Date(),
           },
         })

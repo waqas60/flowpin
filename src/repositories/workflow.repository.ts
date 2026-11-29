@@ -117,6 +117,26 @@ export function createWorkflowRepository(
 ): WorkflowRepository {
   return {
     async createWorkflowAndSnapshot(input) {
+      const existingActive = await prisma.workflowSnapshot.findFirst({
+        where: {
+          userId: input.userId ?? null,
+          repositoryId: input.repositoryId,
+          commitSha: input.commitSha,
+          flagsmithEnvId: input.flagsmithEnvId,
+          status: "ACTIVE",
+          workflow: { name: input.workflowName },
+        },
+        include: {
+          workflow: true,
+          repository: true,
+        },
+        orderBy: { createdAt: "desc" },
+      });
+
+      if (existingActive) {
+        return formatSnapshotRecord(existingActive);
+      }
+
       const created = await prisma.workflow.create({
         data: {
           ...(input.userId ? { userId: input.userId } : {}),

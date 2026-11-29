@@ -242,5 +242,93 @@ describe(
         await disconnectDatabase(prisma);
       }
     });
+
+    it("preserves distinct flag configurations across concurrent workflow snapshots", async () => {
+      const env: NodeJS.ProcessEnv = { ...process.env, DATABASE_URL: TEST_DATABASE_URL };
+      process.env.DATABASE_URL = TEST_DATABASE_URL;
+      const prisma = getPrismaClient();
+      await connectWithColdStartRetry(env, prisma);
+
+      const createdWorkflowIds: string[] = [];
+      try {
+        let currentEnabled = true;
+        const dynamicFlagsmith = {
+          async getFeatures() {
+            return [
+              {
+                id: 888001,
+                name: "concurrent_flag",
+                description: null,
+                type: "STANDARD",
+                defaultEnabled: false,
+                initialValue: null,
+                createdDate: null,
+                project: 888,
+                isArchived: false,
+                tags: [],
+              },
+            ];
+          },
+          async getEnvironmentFeatureStates() {
+            const val = currentEnabled;
+            currentEnabled = false;
+            return [
+              {
+                id: 888002,
+                feature: 888001,
+                environment: 88801,
+                enabled: val,
+                featureStateValue: null,
+                featureSegment: null,
+                identity: null,
+              },
+            ];
+          },
+        } as unknown as FlagsmithService;
+
+        const mockGitHub = {
+          async getRepositorySummary() {
+            return {
+              id: 888999,
+              name: "flowpin-concurrent-test",
+              fullName: "test-owner/flowpin-concurrent-test",
+              owner: "test-owner",
+              private: false,
+              defaultBranch: "main",
+              branch: "main",
+              htmlUrl: "https://github.com/test-owner/flowpin-concurrent-test",
+              latestCommitSha: "concurrent-sha",
+              latestCommitMessage: "test",
+              latestCommitDate: new Date().toISOString(),
+            };
+          },
+        } as unknown as GitHubService;
+
+        const svc = createWorkflowService({
+          flagsmithService: dynamicFlagsmith,
+          githubService: mockGitHub,
+          workflowRepository: createWorkflowRepository(prisma),
+          repositoryRepo: createRepositoryRepository(prisma),
+          flagsmithRepository: createFlagsmithRepository(prisma),
+        });
+
+        const [s1, s2] = await Promise.all([
+          svc.startWorkflowSnapshot({ environmentId: 88801, workflowName: "concurrent-1" }),
+          svc.startWorkflowSnapshot({ environmentId: 88801, workflowName: "concurrent-2" }),
+        ]);
+        createdWorkflowIds.push(s1.workflowId, s2.workflowId);
+
+        assert.equal(s1.flags.concurrent_flag?.enabled, true);
+        assert.equal(s2.flags.concurrent_flag?.enabled, false);
+      } finally {
+        if (createdWorkflowIds.length > 0) {
+          await prisma.workflow.deleteMany({ where: { id: { in: createdWorkflowIds } } });
+        }
+        await prisma.repository.deleteMany({
+          where: { fullName: "test-owner/flowpin-concurrent-test" },
+        });
+        await disconnectDatabase(prisma);
+      }
+    });
   }
 );

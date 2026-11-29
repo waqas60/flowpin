@@ -7,6 +7,7 @@ import type {
 } from "../repositories/webhook.repository.js";
 import type { WebhookProcessResultDto } from "../types/github.js";
 import { UnauthorizedError, ValidationError } from "../utils/errors.js";
+import { logger } from "../utils/logger.js";
 
 export interface ProcessWebhookInput {
   deliveryId?: string;
@@ -67,6 +68,7 @@ interface GitHubWebhookRepoPayload {
 
 export type OnPushScanHandler = (params: {
   repositoryId: number;
+  installationId: number | null;
   owner: string;
   repo: string;
   branch: string;
@@ -151,6 +153,7 @@ export function createWebhookService({
 
       let pushScanParams: {
         repositoryId: number;
+        installationId: number | null;
         owner: string;
         repo: string;
         branch: string;
@@ -165,6 +168,11 @@ export function createWebhookService({
         const branch = ref.replace(/^refs\/heads\//, "") || "unknown";
         const afterSha = typeof payload.after === "string" ? payload.after : "unknown";
         const isBranchDeletion = /^0+$/.test(afterSha);
+        const installationObj = payload.installation as { id?: unknown } | undefined;
+        const installationId =
+          typeof installationObj?.id === "number" && Number.isInteger(installationObj.id)
+            ? installationObj.id
+            : null;
         status = "processed";
         summary = `Push event synced for ${repoFullName ?? "repository"}@${branch} (${afterSha.slice(0, 7)})`;
 
@@ -179,6 +187,7 @@ export function createWebhookService({
         ) {
           pushScanParams = {
             repositoryId: persistedRepoId,
+            installationId,
             owner: repoPayload.owner.login,
             repo: repoPayload.name,
             branch,
@@ -221,7 +230,12 @@ export function createWebhookService({
       if (pushScanParams && onPushScan) {
         void onPushScan(pushScanParams).catch((err: unknown) => {
           const msg = err instanceof Error ? err.message : "Unknown scan error";
-          console.error(`[Webhook] Background scan failed: ${msg}`);
+          logger.error("webhook.push_scan_failed", {
+            deliveryId,
+            repositoryId: pushScanParams.repositoryId,
+            branch: pushScanParams.branch,
+            error: msg,
+          });
         });
       }
 

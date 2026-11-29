@@ -354,6 +354,12 @@ describe("Cross-user authorization (IDOR protection)", () => {
             listBranches: async () => [],
             getRepositoryTree: async () => ({ entries: [], truncated: false }),
             getFileContent: async () => "",
+            getRef: async () => ({ sha: "abc123" }),
+            createBranch: async () => {},
+            commitFiles: async () => ({ commitSha: "def456" }),
+            findOpenPullRequest: async () => null,
+            createPullRequest: async () => ({ number: 1, htmlUrl: "https://github.com/waqas60/flowpin/pull/1" }),
+            deleteBranch: async () => {},
           };
         },
       },
@@ -372,9 +378,13 @@ describe("Cross-user authorization (IDOR protection)", () => {
           const rec = scansById.get(input.scanId)!;
           return {
             id: rec.id, repositoryFullName: rec.repositoryFullName, branch: "main", commitSha: "abc123",
-            status: "COMPLETED", filesScanned: 0, filesSkipped: 0, truncated: false, errorMessage: null,
+            status: "COMPLETED", filesScanned: 0, filesSkipped: 0,
+            skippedBreakdown: { excluded: 0, tooLarge: 0, overCap: 0 },
+            flagsmithStatus: "not_connected",
+            truncated: false, errorMessage: null,
             totalReferences: 0, matchedReferences: 0, unmatchedReferences: 0,
-            createdAt: new Date().toISOString(), completedAt: new Date().toISOString(), results: [], dependencies: [],
+            createdAt: new Date().toISOString(), completedAt: new Date().toISOString(),
+            results: [], dependencies: [], dynamicWarnings: [], unusedFlags: [], staleCandidates: [],
           };
         },
         async failScan() {},
@@ -384,7 +394,10 @@ describe("Cross-user authorization (IDOR protection)", () => {
             .filter((s) => !pagination?.userId || s.userId === pagination.userId)
             .map((s) => ({
               id: s.id, repositoryFullName: s.repositoryFullName, branch: "main", commitSha: "abc123",
-              status: "COMPLETED" as const, filesScanned: 0, filesSkipped: 0, truncated: false, errorMessage: null,
+              status: "COMPLETED" as const, filesScanned: 0, filesSkipped: 0,
+              skippedBreakdown: { excluded: 0, tooLarge: 0, overCap: 0 },
+              flagsmithStatus: "not_connected" as const,
+              truncated: false, errorMessage: null,
               totalReferences: 0, matchedReferences: 0, unmatchedReferences: 0,
               createdAt: new Date().toISOString(), completedAt: new Date().toISOString(),
             }));
@@ -394,9 +407,13 @@ describe("Cross-user authorization (IDOR protection)", () => {
           if (!rec || (userId && rec.userId !== userId)) return null;
           return {
             id: rec.id, repositoryFullName: rec.repositoryFullName, branch: "main", commitSha: "abc123",
-            status: "COMPLETED", filesScanned: 0, filesSkipped: 0, truncated: false, errorMessage: null,
+            status: "COMPLETED", filesScanned: 0, filesSkipped: 0,
+            skippedBreakdown: { excluded: 0, tooLarge: 0, overCap: 0 },
+            flagsmithStatus: "not_connected",
+            truncated: false, errorMessage: null,
             totalReferences: 0, matchedReferences: 0, unmatchedReferences: 0,
-            createdAt: new Date().toISOString(), completedAt: new Date().toISOString(), results: [], dependencies: [],
+            createdAt: new Date().toISOString(), completedAt: new Date().toISOString(),
+            results: [], dependencies: [], dynamicWarnings: [], unusedFlags: [], staleCandidates: [],
           };
         },
       },
@@ -538,6 +555,7 @@ describe("GitHub App installation & Flagsmith per-user encrypted connections", (
       },
       async touchGitHubSync() {},
       async deleteGitHubConnection() {},
+      async findUserIdsByGitHubInstallation() { return []; },
       async upsertFlagsmithConnection(input) {
         savedFlagsmithEncrypted = encryptSecret(input.apiToken);
         flagsmithByUser.set(input.userId, {

@@ -1,6 +1,7 @@
 import type {
   ApiErrorPayload,
   AuthUser,
+  FlagCleanupProposal,
   FlagsmithConnectionStatus,
   FlagsmithFeature,
   FlagsmithFeatureState,
@@ -41,11 +42,28 @@ async function requestApi<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
   });
 
-  const payload = (await response.json()) as {
+  const responseWithText = response as Response & { text?: () => Promise<string> };
+  const text =
+    typeof responseWithText.text === "function"
+      ? await responseWithText.text()
+      : JSON.stringify(await response.json());
+  let payload: {
     success?: boolean;
     data?: T;
     error?: ApiErrorPayload;
-  };
+  } = {};
+  if (text.trim()) {
+    try {
+      payload = JSON.parse(text) as typeof payload;
+    } catch {
+      const readable = text.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 240);
+      throw new ApiClientError(
+        readable || `Server returned a non-JSON response (${response.status})`,
+        "NON_JSON_RESPONSE",
+        response.status
+      );
+    }
+  }
 
   if (!response.ok || payload.success === false) {
     throw new ApiClientError(
@@ -62,6 +80,10 @@ export const flowpinApi = {
   async getHealth(): Promise<HealthStatus> {
     const response = await fetch(`${API_BASE}/health`, { credentials: "include" });
     return (await response.json()) as HealthStatus;
+  },
+
+  getReadiness(): Promise<{ checks: Record<string, { ok: boolean; fix: string }> }> {
+    return requestApi("/api/readiness");
   },
 
   async getCurrentUser(): Promise<AuthUser> {
@@ -216,6 +238,7 @@ export const flowpinApi = {
     owner?: string;
     repo?: string;
     branch?: string;
+    scanPath?: string;
   }): Promise<ScanDetail> {
     return requestApi("/api/scans", {
       method: "POST",
@@ -244,5 +267,51 @@ export const flowpinApi = {
 
   getScanImpact(scanId: string): Promise<ScanImpact> {
     return requestApi(`/api/scans/${scanId}/impact`);
+  },
+
+  createProposal(body: {
+    scanId: string;
+    flagName: string;
+  }): Promise<FlagCleanupProposal> {
+    return requestApi("/api/proposals", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+
+  listProposals(params?: {
+    scanId?: string;
+    flagName?: string;
+  }): Promise<FlagCleanupProposal[]> {
+    const query = new URLSearchParams();
+    if (params?.scanId) query.set("scanId", params.scanId);
+    if (params?.flagName) query.set("flagName", params.flagName);
+    const qs = query.toString();
+    return requestApi(`/api/proposals${qs ? `?${qs}` : ""}`);
+  },
+
+  getProposal(id: string): Promise<FlagCleanupProposal> {
+    return requestApi(`/api/proposals/${id}`);
+  },
+
+  approveProposal(id: string): Promise<FlagCleanupProposal> {
+    return requestApi(`/api/proposals/${id}/approve`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+  },
+
+  rejectProposal(id: string): Promise<FlagCleanupProposal> {
+    return requestApi(`/api/proposals/${id}/reject`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+  },
+
+  regenerateProposal(id: string): Promise<FlagCleanupProposal> {
+    return requestApi(`/api/proposals/${id}/regenerate`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
   },
 };

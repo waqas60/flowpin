@@ -237,6 +237,8 @@ describe("Scanner failure handling & case-sensitive Flagsmith matching", () => {
           status: "PENDING",
           filesScanned: 0,
           filesSkipped: 0,
+          skippedBreakdown: { excluded: 0, tooLarge: 0, overCap: 0 },
+          flagsmithStatus: "not_connected",
           truncated: false,
           errorMessage: null,
           totalReferences: 0,
@@ -246,6 +248,9 @@ describe("Scanner failure handling & case-sensitive Flagsmith matching", () => {
           completedAt: null,
           results: [],
           dependencies: [],
+          dynamicWarnings: [],
+          unusedFlags: [],
+          staleCandidates: [],
         });
         return { id, ...input, status: "PENDING" } as unknown as Scan;
       },
@@ -274,9 +279,29 @@ describe("Scanner failure handling & case-sensitive Flagsmith matching", () => {
       async findScanById(id) { return scans.get(id) ?? null; },
     };
 
-    process.env.FLAGSMITH_PROJECT_ID = "56106";
     const scannerService = createScannerService({
       githubService: createGitHubService({ client: githubClient, repositoryRepo }),
+      flagsmithService: {
+        async getFeatures() {
+          return [
+            {
+              id: 10,
+              name: "Demo_Flag",
+              description: null,
+              type: "STANDARD",
+              defaultEnabled: false,
+              initialValue: null,
+              createdDate: null,
+              project: 56106,
+              isArchived: false,
+              tags: [],
+            },
+          ];
+        },
+        async getEnvironments() {
+          return [];
+        },
+      } as never,
       flagsmithRepository,
       repositoryRepo,
       scanRepository,

@@ -12,9 +12,12 @@ As codebases grow, teams lose visibility into where feature flags are referenced
 
 ## Key Capabilities
 
-- **GitHub App Integration**: Lists installed repositories, branches, commits, and repository source trees/files via Octokit.
-- **Flagsmith Management API Integration**: Reads projects, environments, and feature flags; creates/updates flags; toggles environment states (supports both legacy v1 and v2 Feature Versioning).
-- **Source-Code Flag Scanner**: Scans `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, and `.py` files (excluding `node_modules`, `dist`, `build`, `coverage`, `.git`, and automated `*.test.*` / `*.spec.*` files while preserving `tests/fixtures/self-test/`), strips comments while keeping line numbers exact, and classifies matched vs. unmatched flags.
+- **GitHub App Integration**: Lists installed repositories, branches, commits, and repository source trees/files via Octokit; creates cleanup branches, commits validated edits, and opens Pull Requests (`contents: write`, `pull_requests: write`).
+- **Flagsmith Management API Integration**: Reads projects, environments, and feature flags; FlowPin **never** modifies Flagsmith flags during cleanup workflows.
+- **Source-Code Flag Scanner & Stale/Unused Detection**: Scans `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, and `.py` files (excluding `node_modules`, `dist`, `build`, `coverage`, `.git`, `tests/`, `test/`, `__tests__/`, `fixtures/`, `examples/`, `e2e/`, `mocks/`, `demo/`, and `*.test.*` / `*.spec.*`), strips comments while keeping line numbers exact, surfaces unresolved dynamic call warnings, and detects `unusedFlags` and `staleCandidates`.
+- **Grounded AI Cleanup Proposals (Groq)**: Uses Groq (`llama-3.3-70b-versatile` by default via `GROQ_API_KEY`) to draft flag-removal edits strictly from direct/inferred files wrapped in untrusted data delimiters, verified by Zod + deterministic hallucination guard + TypeScript syntax check + optional sandboxed test execution.
+- **Human-in-the-Loop PR Workflow**: Stops for explicit human confirmation (`ConfirmDialog`) before creating a branch, committing validated edits, or opening a GitHub PR. Never merges or enables auto-merge.
+- **Demo Mode (`npm run demo`)**: Runs the full end-to-end flow locally (`scan -> stale/unused flags -> AI proposal -> diff review -> approve -> PR link`) with `DEMO_MODE=true` using an in-memory store, seeded `demo/seed-repo/`, and deterministic fake AI/GitHub/Flagsmith clients — zero external secrets required.
 - **Dependency Impact Analysis**: Builds a static relative-import graph (`import`, `export ... from`, `require`, Python relative imports, and `@/` alias resolution) and computes reverse-dependency BFS impact separating direct files from inferred impacted files.
 - **Workflows & Immutable Snapshots**: Pins Flagsmith environment flag states + GitHub commit SHAs in PostgreSQL with status transitions (`ACTIVE`, `COMPLETED`, `FAILED`, `CANCELLED`).
 - **Verified GitHub Webhooks**: Validates `X-Hub-Signature-256` HMAC-SHA256 signatures against raw request bodies, deduplicates `X-GitHub-Delivery` IDs, persists deliveries, and triggers non-blocking background scans on `push` events.
@@ -101,6 +104,12 @@ Copy `.env.example` to `.env` and set your credentials (never commit `.env` or `
 | `GITHUB_PRIVATE_KEY_PATH` | Yes (GitHub) | Path to `.pem` private key |
 | `GITHUB_WEBHOOK_SECRET` | Yes (Webhooks) | HMAC-SHA256 webhook secret |
 | `GITHUB_OWNER` / `GITHUB_REPO` | Optional | Default repository owner and name |
+| `GROQ_API_KEY` | Yes (AI) | Groq API key for grounded cleanup proposals (not needed in `DEMO_MODE=true`) |
+| `AI_MODEL` | No | Groq model ID (default `llama-3.3-70b-versatile`) |
+| `AI_TIMEOUT_MS` | No | Groq request timeout (default `45000`) |
+| `AI_MAX_TOKENS` | No | Maximum Groq response tokens (default `2048`) |
+| `DEMO_MODE` | No | Set `true` to run with in-memory store and seeded demo clients (`npm run demo`) |
+| `RUN_TARGET_TESTS` | No | Set `true` to run vendored target repo `npm test` in an isolated temp dir |
 
 ---
 
@@ -173,6 +182,11 @@ All `/api/*` endpoints return `{ "success": true, "data": ... }` or `{ "success"
 
 ## Current Limitations
 
-- **Pattern-based scanner**: Uses comment-stripped regex matching rather than a full compiler AST; dynamic expressions (e.g. `hasFeature(variable)`) are ignored rather than guessed.
+- **Agent boundaries**: FlowPin may scan, detect stale/unused candidates, generate grounded proposals, create branches, commit only allowed files, and open draft-style review PRs. A human must approve; FlowPin never merges, enables auto-merge, or changes Flagsmith state.
+- **Optional scan folder**: The "Scan folder" field limits scanning to a subdirectory prefix. In scoped scans, unused candidates are capped at medium confidence because flags used elsewhere are not counted.
+- **GitHub permissions**: Opening PRs requires actual `contents: write` and `pull_requests: write`; the Live Readiness panel reads installation permissions from GitHub.
+- **Pattern-based scanner**: Uses comment-stripped regex matching rather than a full compiler AST for JS/TS/Python; dynamic expressions (e.g. `hasFeature(variable)`) are surfaced as warnings rather than guessed.
 - **Static dependency resolution**: Resolves relative imports and `@/` aliases against scanned files; dynamic computed imports and runtime dependency injection are not resolved.
 - **Scan caps**: Scans up to `100` eligible source files (`<= 200 KB` each) per repository scan.
+- **Target repo tests optional**: Automated target-repository test execution runs only when `RUN_TARGET_TESTS=true` and `node_modules` are vendored; otherwise tests are recorded honestly as `skipped`.
+- **GitHub App permissions for PRs**: Opening cleanup PRs requires `contents: write` and `pull_requests: write` on the GitHub App installation.

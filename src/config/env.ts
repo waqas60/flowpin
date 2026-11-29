@@ -278,3 +278,37 @@ export function getGitHubOAuthConfig(
     frontendUrl: parsed.data.FRONTEND_URL.replace(/\/+$/, ""),
   };
 }
+
+export function isDemoMode(env: NodeJS.ProcessEnv = process.env): boolean {
+  return (env.DEMO_MODE || "").trim().toLowerCase() === "true";
+}
+
+export function isRunTargetTestsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return (env.RUN_TARGET_TESTS || "").trim().toLowerCase() === "true";
+}
+
+export interface AiConfig {
+  apiKey: string;
+  model: string;
+  timeoutMs: number;
+  maxTokens: number;
+}
+
+export function getAiConfig(env: NodeJS.ProcessEnv = process.env): AiConfig {
+  const apiKey = (env.GROQ_API_KEY || "").trim();
+  if (!apiKey) {
+    throw new ConfigurationError(
+      "Missing required environment variable: GROQ_API_KEY",
+      "MISSING_GROQ_API_KEY"
+    );
+  }
+  const model = (env.AI_MODEL || "llama-3.3-70b-versatile").trim();
+  const timeoutMs = Number(env.AI_TIMEOUT_MS || 45_000);
+  const maxTokens = Number(env.AI_MAX_TOKENS || 2048);
+  return {
+    apiKey,
+    model,
+    timeoutMs: Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 45_000,
+    maxTokens: Number.isFinite(maxTokens) && maxTokens > 0 ? maxTokens : 2048,
+  };
+}

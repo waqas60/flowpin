@@ -26,6 +26,7 @@ export function ScannerSection({
   const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [scanPath, setScanPath] = useState("");
 
   async function loadScans(targetPage = page) {
     setLoading(true);
@@ -62,6 +63,7 @@ export function ScannerSection({
         owner: selectedOwner,
         repo: selectedRepo,
         branch: selectedBranch || undefined,
+        scanPath: scanPath.trim() || undefined,
       });
       const impactData = await flowpinApi.getScanImpact(detail.id);
       onSelectReport?.(detail, impactData);
@@ -97,12 +99,24 @@ export function ScannerSection({
     <section className="card">
       <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
         <h2>Flag Scanner &amp; Dependency Impact</h2>
-        <button
-          disabled={loading || !selectedOwner || !selectedRepo}
-          onClick={() => void handleRunScan()}
-        >
-          Scan Repository
-        </button>
+        <div className="row" style={{ alignItems: "center" }}>
+          <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.78rem" }}>
+            Scan folder (optional)
+            <input
+              value={scanPath}
+              onChange={(e) => setScanPath(e.target.value)}
+              placeholder="playground/checkout-app"
+              style={{ minWidth: "16rem" }}
+            />
+            <span className="muted">Only this folder is scanned; flags used elsewhere are not counted.</span>
+          </label>
+          <button
+            disabled={loading || !selectedOwner || !selectedRepo}
+            onClick={() => void handleRunScan()}
+          >
+            Scan Repository
+          </button>
+        </div>
       </div>
 
       {error && <StatusAlert kind="error" message={error} onDismiss={() => setError(null)} />}

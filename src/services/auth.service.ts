@@ -86,7 +86,20 @@ export function createAuthService({
   sessionTtlHours?: number;
 }): AuthService {
   // Replay protection for single-use OAuth states within the 10-minute window
-  const consumedStates = new Set<string>();
+  const consumedStates = new Map<string, number>();
+
+  function pruneConsumedStates(now: number): void {
+    for (const [key, expiresAt] of consumedStates.entries()) {
+      if (expiresAt <= now) {
+        consumedStates.delete(key);
+      }
+    }
+    while (consumedStates.size >= 5000) {
+      const oldest = consumedStates.keys().next().value;
+      if (!oldest) break;
+      consumedStates.delete(oldest);
+    }
+  }
 
   return {
     startGitHubOAuth() {
@@ -141,7 +154,9 @@ export function createAuthService({
         );
       }
 
-      const ageMs = Date.now() - Number(parsedCookie.issuedAt || 0);
+      const now = Date.now();
+      pruneConsumedStates(now);
+      const ageMs = now - Number(parsedCookie.issuedAt || 0);
       if (
         !parsedCookie.state ||
         !timingSafeEqualString(parsedCookie.state, state) ||
@@ -155,11 +170,7 @@ export function createAuthService({
         );
       }
 
-      consumedStates.add(state);
-      if (consumedStates.size > 5000) {
-        const first = consumedStates.values().next().value;
-        if (first) consumedStates.delete(first);
-      }
+      consumedStates.set(state, now + OAUTH_STATE_TTL_MS);
 
       const tokenRes = await fetchFn(
         "https://github.com/login/oauth/access_token",

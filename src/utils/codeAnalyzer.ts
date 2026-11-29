@@ -30,6 +30,17 @@ const IGNORED_SEGMENTS = new Set([
 const TEST_FILE_PATTERN =
   /(?:\.(?:test|spec)\.(?:ts|tsx|js|jsx|mjs|cjs|py)|(?:^|\/)test_[^/]+\.py|(?:^|\/)[^/]+_test\.py)$/i;
 
+export const DEFAULT_SCAN_EXCLUDE_PATHS = [
+  "tests/",
+  "test/",
+  "__tests__/",
+  "fixtures/",
+  "examples/",
+  "e2e/",
+  "mocks/",
+  "demo/",
+] as const;
+
 export const MAX_FILES_TO_SCAN = 100;
 export const MAX_FILE_SIZE_BYTES = 200 * 1024;
 
@@ -46,10 +57,63 @@ export interface ExtractedImportEdge {
   importType: "es_import" | "commonjs_require" | "python_import";
 }
 
-export function isSupportedSourceFile(filePath: string): boolean {
+function maskStringLiterals(content: string): string {
+  let out = "";
+  let i = 0;
+  let quote: string | null = null;
+  while (i < content.length) {
+    const ch = content[i] ?? "";
+    if (quote) {
+      out += " ";
+      if (ch === "\\" && i + 1 < content.length) {
+        out += " ";
+        i += 2;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      i += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+      out += " ";
+      i += 1;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+export function matchesExcludePaths(
+  filePath: string,
+  excludePaths: readonly string[]
+): boolean {
+  if (excludePaths.length === 0) return false;
+  const normalized = filePath.replace(/\\/g, "/").replace(/^\/+/, "");
+  return excludePaths.some((rawPrefix) => {
+    const prefix = rawPrefix.replace(/\\/g, "/").replace(/^\/+/, "");
+    if (!prefix) return false;
+    const dirPattern = prefix.endsWith("/") ? prefix : `${prefix}/`;
+    return (
+      normalized === prefix ||
+      normalized.startsWith(dirPattern) ||
+      normalized.includes(`/${dirPattern}`)
+    );
+  });
+}
+
+export function isSupportedSourceFile(
+  filePath: string,
+  excludePaths: readonly string[] = []
+): boolean {
   const normalized = filePath.replace(/\\/g, "/");
   const segments = normalized.split("/");
   if (segments.some((segment) => IGNORED_SEGMENTS.has(segment))) {
+    return false;
+  }
+  if (matchesExcludePaths(normalized, excludePaths)) {
     return false;
   }
   if (
@@ -212,6 +276,7 @@ export function extractFeatureFlagReferences(
 
   for (let idx = 0; idx < lines.length; idx += 1) {
     const line = lines[idx] ?? "";
+    const executableLine = maskStringLiterals(line);
     const lineNumber = idx + 1;
     const trimmed = line.trim();
     if (!trimmed) {
@@ -224,6 +289,8 @@ export function extractFeatureFlagReferences(
       rule.regex.lastIndex = 0;
       let match: RegExpExecArray | null;
       while ((match = rule.regex.exec(line)) !== null) {
+        const matchIndex = match.index;
+        if (!executableLine.slice(matchIndex, matchIndex + match[0].length).trim()) continue;
         const flagName = match[rule.groupIndex];
         if (!flagName) continue;
         const dedupeKey = `${lineNumber}:${flagName}`;
@@ -237,6 +304,8 @@ export function extractFeatureFlagReferences(
     USE_FLAGS_REGEX.lastIndex = 0;
     let hookMatch: RegExpExecArray | null;
     while ((hookMatch = USE_FLAGS_REGEX.exec(line)) !== null) {
+      const executableLine = maskStringLiterals(line);
+      if (!executableLine.slice(hookMatch.index, hookMatch.index + hookMatch[0].length).trim()) continue;
       const listRaw = hookMatch[1] ?? "";
       STRING_LITERAL_REGEX.lastIndex = 0;
       let strMatch: RegExpExecArray | null;
@@ -278,11 +347,13 @@ export function extractUnsupportedDynamicCalls(
 ): Array<{ lineNumber: number; expression: string }> {
   const isPython = filePath.toLowerCase().endsWith(".py");
   const stripped = stripCommentsPreservingLines(content, isPython);
+  const executable = maskStringLiterals(stripped);
   const lines = stripped.split(/\r?\n/);
+  const executableLines = executable.split(/\r?\n/);
   const hits: Array<{ lineNumber: number; expression: string }> = [];
 
   for (let idx = 0; idx < lines.length; idx += 1) {
-    const line = lines[idx] ?? "";
+    const line = executableLines[idx] ?? "";
     DYNAMIC_FLAG_CALL_REGEX.lastIndex = 0;
     let match: RegExpExecArray | null;
     while ((match = DYNAMIC_FLAG_CALL_REGEX.exec(line)) !== null) {

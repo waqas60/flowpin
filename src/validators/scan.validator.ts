@@ -6,6 +6,13 @@ export const createScanBodySchema = z
     owner: githubSlugSchema.optional(),
     repo: githubSlugSchema.optional(),
     branch: githubBranchSchema.optional(),
+    excludePaths: z.array(z.string().trim().min(1).max(120)).max(50).optional(),
+    scanPath: z
+      .string()
+      .trim()
+      .max(240)
+      .refine((val) => val === "" || (!val.startsWith("/") && !val.includes("\\") && !val.includes("..")), "Invalid scanPath")
+      .optional(),
   })
   .refine(
     (data) => (data.owner === undefined) === (data.repo === undefined),

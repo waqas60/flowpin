@@ -1,4 +1,48 @@
 export type ScanStatusValue = "PENDING" | "COMPLETED" | "FAILED";
+export type FlagsmithScanStatus = "connected" | "not_connected" | "unavailable";
+export type FlagConfidence = "high" | "medium" | "low";
+
+export interface SkippedBreakdown {
+  excluded: number;
+  tooLarge: number;
+  overCap: number;
+}
+
+export interface DynamicFlagWarning {
+  filePath: string;
+  lineNumber: number;
+  expression: string;
+}
+
+export interface FlagEnvironmentCheck {
+  id: number;
+  name: string;
+  enabled: boolean;
+  value: string | number | boolean | null;
+}
+
+export interface FlagCandidateEvidence {
+  referenceCount: number;
+  files: string[];
+  environmentsChecked: FlagEnvironmentCheck[];
+  reason: string;
+}
+
+export interface UnusedFlagCandidate {
+  flagName: string;
+  featureId: number;
+  confidence: FlagConfidence;
+  evidence: FlagCandidateEvidence;
+  scoped?: boolean;
+}
+
+export interface StaleFlagCandidate {
+  flagName: string;
+  featureId: number;
+  winningBranch: "enabled" | "disabled";
+  confidence: FlagConfidence;
+  evidence: FlagCandidateEvidence;
+}
 
 export interface DiscoveredFlagReferenceDto {
   id: number;
@@ -25,6 +69,8 @@ export interface ScanSummaryDto {
   status: ScanStatusValue;
   filesScanned: number;
   filesSkipped: number;
+  skippedBreakdown: SkippedBreakdown;
+  flagsmithStatus: FlagsmithScanStatus;
   truncated: boolean;
   errorMessage: string | null;
   totalReferences: number;
@@ -32,11 +78,18 @@ export interface ScanSummaryDto {
   unmatchedReferences: number;
   createdAt: string;
   completedAt: string | null;
+  scanPath?: string | null;
+  scopeLimitedNote?: string | null;
 }
 
 export interface ScanDetailDto extends ScanSummaryDto {
   results: DiscoveredFlagReferenceDto[];
   dependencies: DependencyEdgeDto[];
+  dynamicWarnings: DynamicFlagWarning[];
+  unusedFlags: UnusedFlagCandidate[];
+  staleCandidates: StaleFlagCandidate[];
+  scanPath?: string | null;
+  scopeLimitedNote?: string | null;
 }
 
 export interface FlagImpactGroup {

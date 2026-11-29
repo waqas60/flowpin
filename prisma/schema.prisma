@@ -20,6 +20,24 @@ enum ScanStatus {
   FAILED
 }
 
+enum ProposalStatus {
+  DRAFT
+  NEEDS_REVIEW
+  NEEDS_MANUAL_REVIEW
+  APPROVED
+  REJECTED
+  PR_OPENED
+  FAILED
+  STALE
+}
+
+enum ScanJobStatus {
+  PENDING
+  RUNNING
+  DONE
+  FAILED
+}
+
 model User {
   id                  String               @id @default(uuid())
   githubId            Int                  @unique
@@ -37,6 +55,7 @@ model User {
   workflows           Workflow[]
   snapshots           WorkflowSnapshot[]
   scans               Scan[]
+  proposals           FlagCleanupProposal[]
 
   @@index([githubUsername])
   @@map("users")
@@ -107,6 +126,7 @@ model Repository {
   snapshots         WorkflowSnapshot[]
   scans             Scan[]
   webhookDeliveries WebhookDelivery[]
+  proposals         FlagCleanupProposal[]
 
   @@map("repositories")
 }
@@ -210,22 +230,29 @@ model WebhookDelivery {
 }
 
 model Scan {
-  id           String           @id @default(uuid())
-  userId       String?
-  repositoryId Int
-  branch       String
-  commitSha    String
-  status       ScanStatus       @default(PENDING)
-  filesScanned Int              @default(0)
-  filesSkipped Int              @default(0)
-  truncated    Boolean          @default(false)
-  errorMessage String?
-  createdAt    DateTime         @default(now())
-  completedAt  DateTime?
-  user         User?            @relation(fields: [userId], references: [id], onDelete: Cascade)
-  repository   Repository       @relation(fields: [repositoryId], references: [id], onDelete: Restrict)
-  results      ScanResult[]
-  dependencies DependencyEdge[]
+  id               String                @id @default(uuid())
+  userId           String?
+  repositoryId     Int
+  branch           String
+  commitSha        String
+  status           ScanStatus            @default(PENDING)
+  filesScanned     Int                   @default(0)
+  filesSkipped     Int                   @default(0)
+  skippedBreakdown Json?
+  flagsmithStatus  String                @default("not_connected")
+  truncated        Boolean               @default(false)
+  errorMessage     String?
+  dynamicWarnings  Json?
+  unusedFlags      Json?
+  staleCandidates  Json?
+  scanPath         String?
+  createdAt        DateTime              @default(now())
+  completedAt      DateTime?
+  user             User?                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  repository       Repository            @relation(fields: [repositoryId], references: [id], onDelete: Restrict)
+  results          ScanResult[]
+  dependencies     DependencyEdge[]
+  proposals        FlagCleanupProposal[]
 
   @@index([userId, createdAt])
   @@index([repositoryId, createdAt])
@@ -261,4 +288,53 @@ model DependencyEdge {
   @@index([scanId, sourceFile])
   @@index([scanId, targetFile])
   @@map("dependency_edges")
+}
+
+model FlagCleanupProposal {
+  id               String         @id @default(uuid())
+  userId           String
+  repositoryId     Int
+  scanId           String
+  flagName         String
+  branchBase       String
+  baseCommitSha    String
+  status           ProposalStatus @default(DRAFT)
+  confidence       String
+  summary          String
+  riskNotes        Json
+  edits            Json
+  diff             String
+  testResults      Json?
+  approvedByUserId String?
+  approvedAt       DateTime?
+  prUrl            String?
+  prNumber         Int?
+  error            String?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  user             User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  repository       Repository     @relation(fields: [repositoryId], references: [id], onDelete: Restrict)
+  scan             Scan           @relation(fields: [scanId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, repositoryId, flagName, baseCommitSha])
+  @@index([userId, createdAt])
+  @@map("flag_cleanup_proposals")
+}
+
+model ScanJob {
+  id           String        @id @default(uuid())
+  userId       String
+  repositoryId Int
+  owner        String
+  repo         String
+  branch       String
+  commitSha    String
+  status       ScanJobStatus @default(PENDING)
+  attempts     Int           @default(0)
+  lastError    String?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  @@index([status, createdAt])
+  @@map("scan_jobs")
 }

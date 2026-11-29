@@ -33,6 +33,19 @@ function loadFixtureFiles(): Map<string, string> {
 }
 
 describe("Self-test fixtures: File filtering & Comment handling", () => {
+  it("does not detect flag calls inside string or display-text literals", () => {
+    const source = [
+      'const guide = \'hasFeature("x")\';',
+      'const text = `flagsmith.hasFeature("x")`;',
+      'const real = flagsmith.hasFeature("x");',
+    ].join("\n");
+    const refs = extractFeatureFlagReferences(source, "sample.js");
+    assert.deepEqual(refs.map((r) => r.flagName), ["x"]);
+  });
+
+  it("does not exclude playground by default", () => {
+    assert.equal(isSupportedSourceFile("playground/checkout-app/src/checkout.js"), true);
+  });
   it("excludes automated test files, build outputs, and node_modules while keeping self-test fixtures", () => {
     assert.equal(isSupportedSourceFile("tests/scanner-impact.test.ts"), false);
     assert.equal(isSupportedSourceFile("tests/self-test-fixtures.test.ts"), false);
@@ -167,6 +180,8 @@ describe("Self-test fixtures: Dependency Impact Analysis", () => {
       status: "COMPLETED",
       filesScanned: files.size,
       filesSkipped: 1,
+      skippedBreakdown: { excluded: 1, tooLarge: 0, overCap: 0 },
+      flagsmithStatus: "connected",
       truncated: false,
       errorMessage: null,
       totalReferences: results.length,
@@ -176,6 +191,9 @@ describe("Self-test fixtures: Dependency Impact Analysis", () => {
       completedAt: new Date().toISOString(),
       results,
       dependencies,
+      dynamicWarnings: [],
+      unusedFlags: [],
+      staleCandidates: [],
     };
 
     const impact = computeDependencyImpact(scanDetail);

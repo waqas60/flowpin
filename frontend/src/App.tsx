@@ -45,6 +45,7 @@ function DashboardOverview() {
     focusKey: number;
   } | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [readiness, setReadiness] = useState<Record<string, { ok: boolean; fix: string }> | null>(null);
 
   function openReport(scan: ScanDetail, impact: ScanImpact | null) {
     setActiveReport({ scan, impact, focusKey: Date.now() });
@@ -81,6 +82,10 @@ function DashboardOverview() {
       .catch((err) =>
         setHealthError(err instanceof Error ? err.message : "Workspace unreachable")
       );
+    void flowpinApi
+      .getReadiness()
+      .then((data) => setReadiness(data.checks))
+      .catch(() => setReadiness(null));
   }, []);
 
   if (!user) return null;
@@ -200,6 +205,23 @@ function DashboardOverview() {
             </div>
           </div>
         </section>
+
+        {readiness && (
+          <section className="card" aria-label="Live readiness">
+            <h2 style={{ marginTop: 0 }}>Live readiness</h2>
+            <div className="dash-grid-2">
+              {Object.entries(readiness).map(([name, check]) => (
+                <div className="overview-stat-box" key={name}>
+                  <div className="overview-stat-label">{name}</div>
+                  <div className={`overview-stat-value ${check.ok ? "ok" : "err"}`}>
+                    {check.ok ? "OK" : "FAIL"}
+                  </div>
+                  <div className="muted" style={{ fontSize: "0.78rem" }}>{check.fix}</div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         <div className="dash-grid-2">
           <GitHubSection

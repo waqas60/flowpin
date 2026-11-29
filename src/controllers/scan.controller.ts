@@ -1,13 +1,12 @@
 import type { NextFunction, Response } from "express";
 import type { AuthenticatedRequest } from "../middlewares/auth.middleware.js";
-import type { ScannerService } from "../services/scanner.service.js";
-import type { GitHubTargetInput } from "../services/github.service.js";
+import type { RunScanTarget, ScannerService } from "../services/scanner.service.js";
 
 export function createScanController(service: ScannerService) {
   return {
     async runScan(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
       try {
-        const scan = await service.runScan(req.body as GitHubTargetInput, req.user?.id);
+        const scan = await service.runScan(req.body as RunScanTarget, req.user?.id);
         res.status(201).json({ success: true, data: scan });
       } catch (error) {
         next(error);

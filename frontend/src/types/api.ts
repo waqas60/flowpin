@@ -138,6 +138,50 @@ export interface WorkflowSnapshot {
   completedAt: string | null;
 }
 
+export type FlagsmithScanStatus = "connected" | "not_connected" | "unavailable";
+export type FlagConfidence = "high" | "medium" | "low";
+
+export interface SkippedBreakdown {
+  excluded: number;
+  tooLarge: number;
+  overCap: number;
+}
+
+export interface DynamicFlagWarning {
+  filePath: string;
+  lineNumber: number;
+  expression: string;
+}
+
+export interface FlagEnvironmentCheck {
+  id: number;
+  name: string;
+  enabled: boolean;
+  value: string | number | boolean | null;
+}
+
+export interface FlagCandidateEvidence {
+  referenceCount: number;
+  files: string[];
+  environmentsChecked: FlagEnvironmentCheck[];
+  reason: string;
+}
+
+export interface UnusedFlagCandidate {
+  flagName: string;
+  featureId: number;
+  confidence: FlagConfidence;
+  evidence: FlagCandidateEvidence;
+}
+
+export interface StaleFlagCandidate {
+  flagName: string;
+  featureId: number;
+  winningBranch: "enabled" | "disabled";
+  confidence: FlagConfidence;
+  evidence: FlagCandidateEvidence;
+}
+
 export interface ScanSummary {
   id: string;
   repositoryFullName: string;
@@ -146,12 +190,16 @@ export interface ScanSummary {
   status: "PENDING" | "COMPLETED" | "FAILED";
   filesScanned: number;
   filesSkipped: number;
+  skippedBreakdown?: SkippedBreakdown;
+  flagsmithStatus?: FlagsmithScanStatus;
   truncated: boolean;
   errorMessage: string | null;
   totalReferences: number;
   matchedReferences: number;
   unmatchedReferences: number;
   createdAt: string;
+  scanPath?: string | null;
+  scopeLimitedNote?: string | null;
 }
 
 export interface ScanDetail extends ScanSummary {
@@ -169,6 +217,62 @@ export interface ScanDetail extends ScanSummary {
     targetFile: string;
     importType: string;
   }>;
+  dynamicWarnings?: DynamicFlagWarning[];
+  unusedFlags?: UnusedFlagCandidate[];
+  staleCandidates?: StaleFlagCandidate[];
+}
+
+export type ProposalStatus =
+  | "DRAFT"
+  | "NEEDS_REVIEW"
+  | "NEEDS_MANUAL_REVIEW"
+  | "APPROVED"
+  | "REJECTED"
+  | "PR_OPENED"
+  | "FAILED"
+  | "STALE";
+
+export interface ProposalEdit {
+  filePath: string;
+  originalSnippet: string;
+  replacementSnippet: string;
+  rationale: string;
+}
+
+export interface ProposalTestResults {
+  ran: boolean;
+  status: "passed" | "failed" | "skipped";
+  syntaxValid: boolean;
+  syntaxErrors: string[];
+  durationMs: number;
+  command: string | null;
+  output: string;
+  reason: string;
+}
+
+export interface FlagCleanupProposal {
+  id: string;
+  userId: string;
+  repositoryId: number;
+  repositoryFullName: string;
+  scanId: string;
+  flagName: string;
+  branchBase: string;
+  baseCommitSha: string;
+  status: ProposalStatus;
+  confidence: string;
+  summary: string;
+  riskNotes: string[];
+  edits: ProposalEdit[];
+  diff: string;
+  testResults: ProposalTestResults | null;
+  approvedByUserId: string | null;
+  approvedAt: string | null;
+  prUrl: string | null;
+  prNumber: number | null;
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface ScanImpact {
