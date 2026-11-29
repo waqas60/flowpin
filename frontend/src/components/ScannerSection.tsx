@@ -27,6 +27,7 @@ export function ScannerSection({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [scanPath, setScanPath] = useState("");
+  const [historyExpanded, setHistoryExpanded] = useState(false);
 
   async function loadScans(targetPage = page) {
     setLoading(true);
@@ -65,6 +66,7 @@ export function ScannerSection({
         branch: selectedBranch || undefined,
         scanPath: scanPath.trim() || undefined,
       });
+      setHistoryExpanded(false);
       const impactData = await flowpinApi.getScanImpact(detail.id);
       onSelectReport?.(detail, impactData);
       setPage(0);
@@ -126,7 +128,7 @@ export function ScannerSection({
         <EmptyState label="No scans recorded yet. Select a repository and click 'Scan Repository'." />
       ) : (
         <div className="scan-list">
-          {scans.map((s) => {
+          {scans.filter((_, index) => historyExpanded || index === 0).map((s) => {
             const total = s.totalReferences > 0 ? s.totalReferences : 0;
             const matchedPct = total > 0 ? (s.matchedReferences / total) * 100 : 0;
             const unmatchedPct = total > 0 ? (s.unmatchedReferences / total) * 100 : 0;
@@ -204,6 +206,17 @@ export function ScannerSection({
             );
           })}
         </div>
+      )}
+
+      {scans.length > 1 && (
+        <button
+          type="button"
+          className="link-button"
+          aria-expanded={historyExpanded}
+          onClick={() => setHistoryExpanded((expanded) => !expanded)}
+        >
+          {historyExpanded ? "Show latest scan only" : `Show ${scans.length - 1} previous scans`}
+        </button>
       )}
 
       {(page > 0 || scans.length === SCANS_PAGE_SIZE) && (

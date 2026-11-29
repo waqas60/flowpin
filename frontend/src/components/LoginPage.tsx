@@ -14,7 +14,6 @@ export function LoginPage({
 }: LoginPageProps) {
   const { user, loading } = useAuth();
   const [redirecting, setRedirecting] = useState(false);
-  const [policyModal, setPolicyModal] = useState<"privacy" | "terms" | null>(null);
 
   const urlParams = new URLSearchParams(window.location.search);
   const callbackError = urlParams.get("error");
@@ -69,40 +68,6 @@ export function LoginPage({
           <span>{redirecting ? "Redirecting to GitHub..." : "Continue with GitHub"}</span>
         </button>
 
-        <p
-          className="muted"
-          style={{ textAlign: "center", fontSize: "0.8rem", marginTop: "0.9rem" }}
-        >
-          Secure authentication powered by GitHub.
-        </p>
-
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "center",
-            gap: "1rem",
-            marginTop: "1rem",
-            fontSize: "0.78rem",
-          }}
-        >
-          <button
-            type="button"
-            className="secondary"
-            style={{ padding: "0.25rem 0.65rem", fontSize: "0.76rem" }}
-            onClick={() => setPolicyModal("privacy")}
-          >
-            Privacy Policy
-          </button>
-          <button
-            type="button"
-            className="secondary"
-            style={{ padding: "0.25rem 0.65rem", fontSize: "0.76rem" }}
-            onClick={() => setPolicyModal("terms")}
-          >
-            Terms of Service
-          </button>
-        </div>
-
         <div style={{ marginTop: "1.15rem" }}>
           <button
             type="button"
@@ -115,30 +80,6 @@ export function LoginPage({
         </div>
       </div>
 
-      {policyModal && (
-        <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          onClick={() => setPolicyModal(null)}
-        >
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ marginTop: 0 }}>
-              {policyModal === "privacy" ? "Privacy Policy" : "Terms of Service"}
-            </h3>
-            <p className="muted">
-              {policyModal === "privacy"
-                ? "FlowPin requests read-only GitHub identity details to create your account. Repository access is granted separately via the FlowPin GitHub App, and Flagsmith tokens are encrypted at rest."
-                : "FlowPin is a read-only code analysis companion for Flagsmith. You remain in full control of your repositories, Flagsmith projects, and connected installations."}
-            </p>
-            <div className="row" style={{ justifyContent: "flex-end", marginBottom: 0 }}>
-              <button type="button" onClick={() => setPolicyModal(null)}>
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

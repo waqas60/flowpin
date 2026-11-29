@@ -264,8 +264,7 @@ button:disabled {
   position: relative;
   padding: 4.5rem 1.25rem 3.5rem;
   text-align: center;
-  background: radial-gradient(ellipse 80% 55% at 50% 100%, var(--accent-glow), transparent 72%);
-  border-bottom: 1px solid var(--border);
+  background: radial-gradient(ellipse 75% 90% at 50% 52%, rgba(245, 180, 97, 0.2), transparent 72%);
 }
 
 .lp-container {
@@ -1513,9 +1512,154 @@ code {
 
 .report-stats-grid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.75rem;
   margin-bottom: 1.35rem;
+}
+
+.readiness-details {
+  margin: -0.5rem 0 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.readiness-details > summary,
+.report-section-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  cursor: pointer;
+  list-style: none;
+}
+
+.readiness-details > summary::-webkit-details-marker,
+.report-section-summary::-webkit-details-marker {
+  display: none;
+}
+
+.readiness-details > summary::after,
+.report-section-summary::after {
+  content: "+";
+  color: var(--muted);
+  font-size: 1rem;
+  font-weight: 400;
+}
+
+.readiness-details[open] > summary::after,
+.report-details[open] > .report-section-summary::after {
+  content: "−";
+}
+
+.readiness-details > summary {
+  padding: 0.8rem 1rem;
+  color: var(--text);
+  font-size: 0.84rem;
+  font-weight: 650;
+}
+
+.readiness-count {
+  color: var(--ok-text);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.readiness-count.needs-attention {
+  color: var(--warn-text);
+}
+
+.readiness-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.55rem;
+  padding: 0 0.85rem 0.85rem;
+}
+
+.readiness-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  padding: 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: #fbfaf7;
+  font-size: 0.78rem;
+}
+
+.readiness-item > div {
+  display: grid;
+  gap: 0.18rem;
+}
+
+.readiness-item > div span {
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.readiness-dot {
+  width: 0.48rem;
+  height: 0.48rem;
+  flex: 0 0 auto;
+  margin-top: 0.22rem;
+  border-radius: 50%;
+}
+
+.readiness-dot.ready {
+  background: var(--ok-text);
+}
+
+.readiness-dot.failed {
+  background: var(--warn-text);
+}
+
+.report-details > summary {
+  padding: 0.2rem 0;
+  color: var(--text);
+  font-size: 0.9rem;
+  font-weight: 650;
+}
+
+.report-section-summary span {
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 500;
+}
+
+.report-details[open] > summary {
+  margin-bottom: 0.85rem;
+}
+
+.candidate-evidence {
+  margin-top: 0.55rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.candidate-evidence summary {
+  cursor: pointer;
+  width: fit-content;
+}
+
+.unused-pr-disabled {
+  opacity: 0.75;
+  font-size: 0.75rem;
+}
+
+.link-button {
+  margin-top: 0.65rem;
+  padding: 0.25rem 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.link-button:hover {
+  text-decoration: underline;
 }
 
 .stat-label-row {

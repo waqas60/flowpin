@@ -142,9 +142,7 @@ export function ScanReportPanel({
         <div>
           <h2 style={{ margin: 0 }}>Scan Report — {scan.repositoryFullName}</h2>
           <div className="muted" style={{ marginTop: "0.25rem" }}>
-            Branch: <code>{scan.branch}</code> · Commit:{" "}
-            <code>{scan.commitSha ? scan.commitSha.slice(0, 10) : "unavailable"}</code> ·{" "}
-            Files scanned: <strong>{stats.filesScanned}</strong>
+            {scan.branch} · {stats.filesScanned} files scanned
           </div>
 
           {scan.scanPath && (
@@ -160,77 +158,29 @@ export function ScanReportPanel({
       </div>
 
       {/* 1. Report Overview */}
-      <div
-        className={`report-overview-box ${overview.attentionRequired ? "warn" : "ok"}`}
-        role="region"
-        aria-label="Report Overview"
-      >
+      <div className={`report-overview-box ${overview.attentionRequired ? "warn" : "ok"}`}>
         <div className="report-overview-header">
           <span className={`scan-status-pill ${overview.attentionRequired ? "warn" : "ok"}`}>
             <span className="status-dot" />
             {overview.attentionRequired ? "Needs review" : "All matched"}
           </span>
-          <span className="muted" style={{ fontSize: "0.82rem" }}>
-            Matching compares code references against flags in your connected Flagsmith environment.
-          </span>
         </div>
         <p className="report-overview-lead">{overview.headline}</p>
-        <p className="report-overview-sub">{overview.matchingNote}</p>
       </div>
 
-      {/* 2 & 3. Summary Cards */}
       <div className="report-stats-grid">
         <div className="stat-card">
-          <div className="stat-label-row">
-            <span className="stat-label">Total References</span>
-            <InfoTooltip label="Reference" text={TERM_EXPLANATIONS.reference} />
-          </div>
+          <span className="stat-label">References</span>
           <div className="stat-value">{stats.totalReferences}</div>
-          <div className="stat-hint">All code locations using a feature flag</div>
         </div>
-
         <div className="stat-card">
-          <div className="stat-label-row">
-            <span className="stat-label">Matched References</span>
-            <InfoTooltip label="Matched" text={TERM_EXPLANATIONS.matched} />
-          </div>
-          <div className="stat-value" style={{ color: "var(--ok-text)" }}>
-            {stats.matchedReferences}
-          </div>
-          <div className="stat-hint">Found in your Flagsmith environment</div>
+          <span className="stat-label">Flags found</span>
+          <div className="stat-value">{stats.uniqueFlagsCount}</div>
         </div>
-
         <div className="stat-card">
-          <div className="stat-label-row">
-            <span className="stat-label">Unmatched References</span>
-            <InfoTooltip label="Unmatched" text={TERM_EXPLANATIONS.unmatched} />
-          </div>
+          <span className="stat-label">Need matching</span>
           <div className="stat-value" style={{ color: "var(--warn-text)" }}>
             {stats.unmatchedReferences}
-          </div>
-          <div className="stat-hint">Not in Flagsmith (does not mean broken)</div>
-        </div>
-
-        <div className="stat-card">
-          <div className="stat-label-row">
-            <span className="stat-label">Unique Feature Flags</span>
-          </div>
-          <div className="stat-value">{stats.uniqueFlagsCount}</div>
-          <div className="stat-hint">
-            Distinct flags across {stats.totalReferences}{" "}
-            {stats.totalReferences === 1 ? "reference" : "references"}
-          </div>
-        </div>
-
-        <div className="stat-card">
-          <div className="stat-label-row">
-            <span className="stat-label">Files Scanned</span>
-          </div>
-          <div className="stat-value">{stats.filesScanned}</div>
-          <div className="stat-hint">
-            {scan.skippedBreakdown
-              ? `${scan.skippedBreakdown.excluded} excluded · ${scan.skippedBreakdown.tooLarge} too large · ${scan.skippedBreakdown.overCap} over cap`
-              : `${stats.filesSkipped} ${stats.filesSkipped === 1 ? "file" : "files"} skipped`}
           </div>
         </div>
       </div>
@@ -287,23 +237,27 @@ export function ScanReportPanel({
                     {proposalBusy ? "Drafting..." : "Draft cleanup PR"}
                   </button>
                 </div>
-                <p className="candidate-reason">{candidate.evidence.reason}</p>
-                <div className="candidate-meta">
-                  <span>
-                    <strong>Files ({candidate.evidence.files.length}):</strong>{" "}
-                    {candidate.evidence.files.map((f) => (
-                      <code key={f} style={{ marginRight: "0.35rem" }}>
-                        {f}
-                      </code>
-                    ))}
-                  </span>
-                  <span>
-                    <strong>Environments checked:</strong>{" "}
-                    {candidate.evidence.environmentsChecked
-                      .map((e) => `${e.name}: ${e.enabled ? "enabled" : "disabled"}`)
-                      .join(" · ")}
-                  </span>
-                </div>
+                <details className="candidate-evidence">
+                  <summary>
+                    Evidence · {candidate.evidence.files.length} files ·{" "}
+                    {candidate.evidence.environmentsChecked.length} environments
+                  </summary>
+                  <p className="candidate-reason">{candidate.evidence.reason}</p>
+                  <div className="candidate-meta">
+                    <span>
+                      <strong>Files:</strong>{" "}
+                      {candidate.evidence.files.map((f) => (
+                        <code key={f} style={{ marginRight: "0.35rem" }}>{f}</code>
+                      ))}
+                    </span>
+                    <span>
+                      <strong>Environment states:</strong>{" "}
+                      {candidate.evidence.environmentsChecked
+                        .map((e) => `${e.name}: ${e.enabled ? "enabled" : "disabled"}`)
+                        .join(" · ")}
+                    </span>
+                  </div>
+                </details>
               </div>
             ))}
 
@@ -318,14 +272,22 @@ export function ScanReportPanel({
                     </span>
                     <span className="ai-label-pill">Confidence: {unused.confidence}</span>
                   </div>
+                  <button
+                    type="button"
+                    className="secondary unused-pr-disabled"
+                    disabled
+                    title="Unused flags have no code references to clean up."
+                  >
+                    No code PR
+                  </button>
                 </div>
-                <p className="candidate-reason">{unused.evidence.reason}</p>
-                <p className="candidate-reason" title="Unused flags have no code cleanup PR">
-                  No code references found. Remove this flag in Flagsmith manually after review.
+                <p className="candidate-reason">
+                  No code references found. Remove it in Flagsmith after review.
                 </p>
-                <button type="button" disabled title="Unused flags do not create code PRs">
-                  No code PR
-                </button>
+                <details className="candidate-evidence">
+                  <summary>Why it was marked unused</summary>
+                  <p className="candidate-reason">{unused.evidence.reason}</p>
+                </details>
               </div>
             ))}
           </div>
@@ -352,11 +314,10 @@ export function ScanReportPanel({
 
       {/* Dynamic flag warnings */}
       {scan.dynamicWarnings && scan.dynamicWarnings.length > 0 && (
-        <div className="report-section">
-          <h3>Dynamic flag references we could not resolve</h3>
-          <p className="muted" style={{ margin: "0.2rem 0 0.65rem" }}>
-            These calls pass a variable or expression instead of a literal flag name, so FlowPin cannot safely map or remove them automatically.
-          </p>
+        <details className="report-section report-details">
+          <summary className="report-section-summary">
+            Unresolved dynamic references <span>{scan.dynamicWarnings.length}</span>
+          </summary>
           <ul className="impact-file-list">
             {scan.dynamicWarnings.map((w, idx) => (
               <li key={`${w.filePath}:${w.lineNumber}:${idx}`} className="impact-file-row">
@@ -370,21 +331,13 @@ export function ScanReportPanel({
               </li>
             ))}
           </ul>
-        </div>
+        </details>
       )}
 
-      {/* 4. Discovered Flag References */}
-      <div className="report-section">
-        <div className="report-section-head">
-          <div>
-            <h3>
-              Discovered Flag References ({filteredResults.length} of {scan.results.length})
-            </h3>
-            <p className="muted" style={{ margin: "0.2rem 0 0" }}>
-              Every location in source code where a feature flag is checked or read.
-            </p>
-          </div>
-        </div>
+      <details className="report-section report-details">
+        <summary className="report-section-summary">
+          Source references <span>{filteredResults.length} of {scan.results.length}</span>
+        </summary>
 
         <div className="row" style={{ marginTop: "0.75rem" }}>
           <input
@@ -501,18 +454,12 @@ export function ScanReportPanel({
             </table>
           </div>
         )}
-      </div>
+      </details>
 
-      {/* 5. Dependency Impact Analysis */}
-      <div className="report-section">
-        <div className="report-section-head">
-          <div>
-            <h3>Dependency Impact Analysis</h3>
-            <p className="muted" style={{ margin: "0.2rem 0 0" }}>
-              Answers: <em>“If I change or remove this feature flag, which parts of the codebase might be affected?”</em>
-            </p>
-          </div>
-        </div>
+      <details className="report-section report-details">
+        <summary className="report-section-summary">
+          Dependency impact <span>{impact?.impacts.length ?? 0} flags</span>
+        </summary>
 
         <div className="impact-legend-box">
           <span>
@@ -660,7 +607,7 @@ export function ScanReportPanel({
             })}
           </div>
         )}
-      </div>
+      </details>
     </section>
   );
 }

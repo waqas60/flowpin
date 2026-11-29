@@ -75,16 +75,29 @@ export type OnPushScanHandler = (params: {
   commitSha: string;
 }) => Promise<void>;
 
+export type OnPullRequestAnalysisHandler = (params: {
+  repositoryId: number;
+  installationId: number | null;
+  owner: string;
+  repo: string;
+  pullNumber: number;
+  action: string;
+  baseSha: string;
+  headSha: string;
+}) => Promise<void>;
+
 export function createWebhookService({
   webhookRepository,
   repositoryRepo,
   getSecret = () => getGitHubWebhookSecret(),
   onPushScan = null,
+  onPullRequestAnalysis = null,
 }: {
   webhookRepository: WebhookRepository;
   repositoryRepo: RepositoryRepository;
   getSecret?: () => string;
   onPushScan?: OnPushScanHandler | null;
+  onPullRequestAnalysis?: OnPullRequestAnalysisHandler | null;
 }): WebhookService {
   return {
     async processGitHubWebhook(input) {
@@ -136,7 +149,14 @@ export function createWebhookService({
         repoPayload.name &&
         repoPayload.owner?.login
       ) {
-        const commitSha = typeof payload.after === "string" ? payload.after : null;
+        const pullRequest = payload.pull_request as {
+          head?: { sha?: unknown };
+        } | undefined;
+        const commitSha = typeof payload.after === "string"
+          ? payload.after
+          : typeof pullRequest?.head?.sha === "string"
+            ? pullRequest.head.sha
+            : null;
         const persistedRepo = await repositoryRepo.upsert({
           githubRepoId: repoPayload.id ?? null,
           owner: repoPayload.owner.login,
@@ -159,6 +179,7 @@ export function createWebhookService({
         branch: string;
         commitSha: string;
       } | null = null;
+      let pullRequestParams: Parameters<OnPullRequestAnalysisHandler>[0] | null = null;
 
       if (event === "ping") {
         status = "processed";
@@ -194,6 +215,59 @@ export function createWebhookService({
             commitSha: afterSha,
           };
           summary += "; background scan queued";
+        }
+      } else if (event === "pull_request") {
+        const pullRequest = payload.pull_request as {
+          number?: unknown;
+          base?: { sha?: unknown };
+          head?: { sha?: unknown };
+        } | undefined;
+        const installationObj = payload.installation as { id?: unknown } | undefined;
+        const installationId =
+          typeof installationObj?.id === "number" && Number.isInteger(installationObj.id)
+            ? installationObj.id
+            : null;
+        const pullNumber =
+          typeof pullRequest?.number === "number" &&
+          Number.isInteger(pullRequest.number) &&
+          pullRequest.number > 0
+            ? pullRequest.number
+            : null;
+        const baseSha = typeof pullRequest?.base?.sha === "string"
+          ? pullRequest.base.sha
+          : null;
+        const headSha = typeof pullRequest?.head?.sha === "string"
+          ? pullRequest.head.sha
+          : null;
+        const supportedAction = ["opened", "reopened", "synchronize", "ready_for_review"].includes(
+          action ?? ""
+        );
+        if (
+          supportedAction &&
+          onPullRequestAnalysis &&
+          persistedRepoId !== null &&
+          repoPayload?.owner?.login &&
+          repoPayload.name &&
+          pullNumber !== null &&
+          baseSha &&
+          headSha
+        ) {
+          pullRequestParams = {
+            repositoryId: persistedRepoId,
+            installationId,
+            owner: repoPayload.owner.login,
+            repo: repoPayload.name,
+            pullNumber,
+            action: action ?? "opened",
+            baseSha,
+            headSha,
+          };
+          status = "processed";
+          summary = `Pull request #${pullNumber} analysis queued for ${repoFullName}`;
+        } else {
+          summary = supportedAction
+            ? "Pull request event acknowledged; analysis dependencies or metadata are unavailable"
+            : `Pull request action '${action ?? "unknown"}' acknowledged without analysis`;
         }
       } else if (event === "installation" || event === "installation_repositories") {
         const addedRepos = Array.isArray(payload.repositories_added)
@@ -234,6 +308,18 @@ export function createWebhookService({
             deliveryId,
             repositoryId: pushScanParams.repositoryId,
             branch: pushScanParams.branch,
+            error: msg,
+          });
+        });
+      }
+
+      if (pullRequestParams && onPullRequestAnalysis) {
+        void onPullRequestAnalysis(pullRequestParams).catch((err: unknown) => {
+          const msg = err instanceof Error ? err.message : "Unknown analysis error";
+          logger.error("webhook.pull_request_analysis_failed", {
+            deliveryId,
+            repositoryId: pullRequestParams.repositoryId,
+            pullNumber: pullRequestParams.pullNumber,
             error: msg,
           });
         });

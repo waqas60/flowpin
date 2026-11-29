@@ -166,7 +166,7 @@ export function LandingPage({ onOpenAuth }: LandingPageProps) {
       {/* Hero */}
       <section id="top" className="lp-hero">
         <div className="lp-container">
-          <h1>Know Where Every Feature Flag Lives Before You Toggle It</h1>
+          <h1>Know What Each Feature Flag Affects Before You Toggle It</h1>
           <p className="lp-hero-sub">
             Flagsmith controls your flags. FlowPin connects to your GitHub code so you know which
             files use each flag, what else will be affected, and which flags are out of sync.
@@ -187,7 +187,7 @@ export function LandingPage({ onOpenAuth }: LandingPageProps) {
       <section id="why-flowpin" className="lp-section">
         <div className="lp-container">
           <div className="lp-section-head">
-            <h2>What Flagsmith does—and what FlowPin adds on top</h2>
+            <h2>What Flagsmith does and what FlowPin adds on top</h2>
             <p>
               Flagsmith excels at managing and serving flags. FlowPin fills the codebase visibility gap
               so your team never toggles a flag blindly.

@@ -206,4 +206,71 @@ describe("GitHub Webhooks", () => {
     assert.equal(missingHeaders.status, 400);
     assert.equal(missingHeaders.body.error.code, "MISSING_WEBHOOK_HEADERS");
   });
+
+  it("queues supported pull request actions with base and head commit metadata", async () => {
+    const { repositoryRepo, webhookRepository } = createFakeWebhookDeps();
+    const queued: Array<{
+      repositoryId: number;
+      installationId: number | null;
+      owner: string;
+      repo: string;
+      pullNumber: number;
+      action: string;
+      baseSha: string;
+      headSha: string;
+    }> = [];
+    const webhookService = createWebhookService({
+      webhookRepository,
+      repositoryRepo,
+      getSecret: () => WEBHOOK_SECRET,
+      onPullRequestAnalysis: async (params) => {
+        queued.push(params);
+      },
+    });
+    const payload = {
+      action: "synchronize",
+      installation: { id: 77 },
+      repository: {
+        id: 10,
+        name: "flowpin",
+        full_name: "waqas60/flowpin",
+        private: false,
+        default_branch: "main",
+        html_url: "https://github.com/waqas60/flowpin",
+        owner: { login: "waqas60" },
+      },
+      pull_request: {
+        number: 12,
+        base: { sha: "base-sha" },
+        head: { sha: "head-sha" },
+      },
+    };
+
+    const response = await dispatchRequest<{
+      data: { status: string; summary: string };
+    }>(createApp({ webhookService }), {
+      method: "POST",
+      url: "/api/webhooks/github",
+      body: payload,
+      headers: {
+        "x-github-delivery": "delivery-pr-1",
+        "x-github-event": "pull_request",
+        "x-hub-signature-256": signPayload(payload),
+      },
+    });
+
+    assert.equal(response.status, 200);
+    assert.equal(response.body.data.status, "processed");
+    assert.match(response.body.data.summary, /#12/);
+    assert.deepEqual(queued, [{
+      repositoryId: 1,
+      installationId: 77,
+      owner: "waqas60",
+      repo: "flowpin",
+      pullNumber: 12,
+      action: "synchronize",
+      baseSha: "base-sha",
+      headSha: "head-sha",
+    }]);
+  });
 });

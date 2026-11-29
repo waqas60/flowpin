@@ -88,6 +88,10 @@ function DashboardOverview() {
       .catch(() => setReadiness(null));
   }, []);
 
+  const readinessEntries = Object.entries(readiness ?? {});
+  const readinessPassed = readinessEntries.filter(([, check]) => check.ok).length;
+  const readinessFailed = readinessEntries.length - readinessPassed;
+
   if (!user) return null;
 
   return (
@@ -206,21 +210,35 @@ function DashboardOverview() {
           </div>
         </section>
 
-        {readiness && (
-          <section className="card" aria-label="Live readiness">
-            <h2 style={{ marginTop: 0 }}>Live readiness</h2>
-            <div className="dash-grid-2">
-              {Object.entries(readiness).map(([name, check]) => (
-                <div className="overview-stat-box" key={name}>
-                  <div className="overview-stat-label">{name}</div>
-                  <div className={`overview-stat-value ${check.ok ? "ok" : "err"}`}>
-                    {check.ok ? "OK" : "FAIL"}
+        {readinessEntries.length > 0 && (
+          <details className="readiness-details">
+            <summary>
+              <span>Setup status</span>
+              <span className={`readiness-count ${readinessFailed ? "needs-attention" : ""}`}>
+                {readinessPassed}/{readinessEntries.length} ready
+                {readinessFailed > 0 && ` · ${readinessFailed} needs attention`}
+              </span>
+            </summary>
+            <div className="readiness-grid">
+              {readinessEntries.map(([name, check]) => (
+                <div className="readiness-item" key={name}>
+                  <span className={`readiness-dot ${check.ok ? "ready" : "failed"}`} />
+                  <div>
+                    <strong>
+                      {name === "githubInstalled"
+                        ? "GitHub App"
+                        : name === "githubPermissions"
+                          ? "GitHub permissions"
+                          : name === "flagsmith"
+                            ? "Flagsmith"
+                            : "Groq AI"}
+                    </strong>
+                    <span>{check.ok ? "Ready" : check.fix}</span>
                   </div>
-                  <div className="muted" style={{ fontSize: "0.78rem" }}>{check.fix}</div>
                 </div>
               ))}
             </div>
-          </section>
+          </details>
         )}
 
         <div className="dash-grid-2">

@@ -58,6 +58,16 @@ export function errorMiddleware(
   }
 
   if (err instanceof Prisma.PrismaClientKnownRequestError) {
+    if (err.code === "P2021" || err.code === "P2022") {
+      res.status(503).json({
+        success: false,
+        error: {
+          code: "DATABASE_MIGRATION_REQUIRED",
+          message: "Database schema is behind this app. Run `npx prisma migrate deploy`, then retry.",
+        },
+      });
+      return;
+    }
     if (err.code === "P2002") {
       res.status(409).json({
         success: false,

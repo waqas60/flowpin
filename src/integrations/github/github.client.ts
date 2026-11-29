@@ -37,7 +37,11 @@ export interface OctokitLike {
 
 export type OctokitFactory = (config: GitHubConfig) => Promise<OctokitLike>;
 
-function mapGitHubError(error: unknown, isWrite = false): GitHubApiError {
+function mapGitHubError(
+  error: unknown,
+  isWrite = false,
+  route = ""
+): GitHubApiError {
   const errObj = error as { status?: number; response?: { status?: number } };
   const status = errObj?.status ?? errObj?.response?.status;
 
@@ -50,8 +54,11 @@ function mapGitHubError(error: unknown, isWrite = false): GitHubApiError {
   }
   if (status === 403) {
     if (isWrite) {
+      const permissions = route.includes("/check-runs")
+        ? "'checks: write'"
+        : "'contents: write' and 'pull_requests: write'";
       return new GitHubApiError(
-        "GitHub denied write access: ensure the FlowPin GitHub App has 'contents: write' and 'pull_requests: write' permissions.",
+        `GitHub denied write access: ensure the FlowPin GitHub App has ${permissions} permissions.`,
         403,
         "GITHUB_WRITE_FORBIDDEN"
       );
@@ -65,7 +72,9 @@ function mapGitHubError(error: unknown, isWrite = false): GitHubApiError {
   if (status === 404) {
     if (isWrite) {
       return new GitHubApiError(
-        "GitHub write target not found or inaccessible: verify repository access and GitHub App permissions ('contents: write', 'pull_requests: write').",
+        route.includes("/check-runs")
+          ? "GitHub check-run target not found or inaccessible: verify repository access and the GitHub App's 'checks: write' permission."
+          : "GitHub write target not found or inaccessible: verify repository access and GitHub App permissions ('contents: write', 'pull_requests: write').",
         404,
         "GITHUB_WRITE_NOT_FOUND"
       );
@@ -178,6 +187,21 @@ export interface GitHubClient {
     owner: string;
     repo: string;
   }): Promise<{ id: number; permissions: Record<string, string>; repositorySelection: string }>;
+  listPullRequestFiles?(params: {
+    owner: string;
+    repo: string;
+    pullNumber: number;
+  }): Promise<Array<{ filename: string; status: string; additions: number; deletions: number }>>;
+  createCheckRun?(params: {
+    owner: string;
+    repo: string;
+    name: string;
+    headSha: string;
+    conclusion: "success" | "neutral" | "failure" | "cancelled" | "timed_out" | "action_required";
+    title: string;
+    summary: string;
+    text?: string;
+  }): Promise<{ id: number; htmlUrl: string }>;
 }
 
 const MAX_RATE_LIMIT_RETRIES = 2;
@@ -271,7 +295,7 @@ export function createGitHubClient({
           await sleepFn(retryMs);
           continue;
         }
-        throw mapGitHubError(error, isWrite);
+        throw mapGitHubError(error, isWrite, route);
       }
     }
     throw new GitHubApiError("Failed to communicate with GitHub API", 502, "GITHUB_NETWORK_ERROR");
@@ -534,16 +558,76 @@ export function createGitHubClient({
       );
     },
     async getRepositoryInstallation({ owner, repo }) {
-      const data = await runRequest<{
-        id: number;
-        permissions?: Record<string, string>;
-        repository_selection?: string;
-      }>("GET /repos/{owner}/{repo}/installation", { owner, repo });
-      return {
-        id: data.id,
-        permissions: data.permissions ?? {},
-        repositorySelection: data.repository_selection ?? "selected",
-      };
+      const appConfig = accessToken ? getGitHubConfig() : resolveConfig();
+      const appOctokit = new Octokit({
+        authStrategy: createAppAuth,
+        auth: {
+          appId: appConfig.appId,
+          privateKey: appConfig.privateKey,
+        },
+      });
+      try {
+        const { data } = await appOctokit.request(
+          "GET /repos/{owner}/{repo}/installation",
+          { owner, repo }
+        );
+        const installation = data as {
+          id: number;
+          permissions?: Record<string, string>;
+          repository_selection?: string;
+        };
+        return {
+          id: installation.id,
+          permissions: installation.permissions ?? {},
+          repositorySelection: installation.repository_selection ?? "selected",
+        };
+      } catch (error) {
+        throw mapGitHubError(error);
+      }
+    },
+    async listPullRequestFiles({ owner, repo, pullNumber }) {
+      const files: Array<{ filename: string; status: string; additions: number; deletions: number }> = [];
+      for (let page = 1; page <= 10; page += 1) {
+        const batch = await runRequest<Array<{
+          filename: string;
+          status: string;
+          additions: number;
+          deletions: number;
+        }>>("GET /repos/{owner}/{repo}/pulls/{pull_number}/files", {
+          owner,
+          repo,
+          pull_number: pullNumber,
+          per_page: 100,
+          page,
+        });
+        if (!Array.isArray(batch)) break;
+        files.push(...batch);
+        if (batch.length < 100) break;
+      }
+      return files;
+    },
+    async createCheckRun({ owner, repo, name, headSha, conclusion, title, summary, text }) {
+      const startedAt = new Date().toISOString();
+      const result = await runRequest<{ id: number; html_url: string }>(
+        "POST /repos/{owner}/{repo}/check-runs",
+        {
+          owner,
+          repo,
+          name,
+          head_sha: headSha,
+          status: "completed",
+          conclusion,
+          started_at: startedAt,
+          completed_at: new Date().toISOString(),
+          output: {
+            title,
+            summary: summary.slice(0, 65_000),
+            ...(text ? { text: text.slice(0, 65_000) } : {}),
+          },
+        },
+        { isWrite: true }
+      );
+      return { id: result.id, htmlUrl: result.html_url };
     },
   };
 }

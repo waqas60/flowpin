@@ -58,6 +58,7 @@ import {
   type GitHubService,
 } from "./services/github.service.js";
 import { createPrService, type PrService } from "./services/pr.service.js";
+import { analyzeAndReportPullRequest } from "./services/pullRequestAnalysis.service.js";
 import {
   createScannerService,
   type ScannerService,
@@ -264,6 +265,46 @@ export function createApp(deps: AppDependencies = {}): Express {
           });
         }
       },
+      onPullRequestAnalysis: demoMode
+        ? null
+        : async ({ installationId, owner, repo, pullNumber, headSha }) => {
+            const ownerUserIds = await connectionsRepo.findUserIdsByGitHubInstallation(
+              installationId,
+              owner
+            );
+            if (ownerUserIds.length === 0) {
+              logger.warn("webhook.pull_request.no_owner_skipped", {
+                owner,
+                repo,
+                pullNumber,
+              });
+              return;
+            }
+            for (const userId of ownerUserIds) {
+              const activeGitHub = githubService.forUser
+                ? await githubService.forUser(userId)
+                : githubService;
+              const activeFlagsmith = flagsmithService.forUser
+                ? await flagsmithService.forUser(userId)
+                : flagsmithService;
+              const report = await analyzeAndReportPullRequest({
+                client: activeGitHub.getClient(),
+                flagsmithService: activeFlagsmith,
+                owner,
+                repo,
+                pullNumber,
+                headSha,
+              });
+              logger.info("webhook.pull_request_analysis_published", {
+                owner,
+                repo,
+                pullNumber,
+                detectedFlags: report.analysis.detectedFlags.length,
+                plannedScenarios: report.analysis.scenarios.length,
+                checkUrl: report.checkUrl,
+              });
+            }
+          },
     });
 
   const dbHealthCheck =
@@ -395,7 +436,6 @@ export function createApp(deps: AppDependencies = {}): Express {
       if (!selected) {
         checks.githubInstalled = { ok: false, fix: "Install the FlowPin GitHub App on a repository." };
       } else {
-        checks.githubInstalled = { ok: true, fix: "FlowPin GitHub App is installed." };
         try {
           const getInstallation = activeGitHub.getClient().getRepositoryInstallation;
           if (!getInstallation) throw new Error("Installation permissions unavailable");
@@ -404,15 +444,25 @@ export function createApp(deps: AppDependencies = {}): Express {
             repo: selected.name,
           });
           const perms = installation.permissions;
+          checks.githubInstalled = {
+            ok: true,
+            fix: "FlowPin GitHub App is installed on a repository you can access.",
+          };
           const writeOk =
-            perms.contents === "write" && perms.pull_requests === "write";
+            perms.contents === "write" &&
+            perms.pull_requests === "write" &&
+            perms.checks === "write";
           checks.githubPermissions = {
             ok: writeOk,
             fix: writeOk
-              ? "contents: write and pull_requests: write are present."
-              : "Grant contents: write and pull_requests: write to the GitHub App.",
+              ? "Required repository permissions, including checks: write, are present."
+              : "Grant contents: write, pull_requests: write, and checks: write to the GitHub App.",
           };
         } catch {
+          checks.githubInstalled = {
+            ok: false,
+            fix: "Install the FlowPin GitHub App on the selected repository.",
+          };
           checks.githubPermissions = {
             ok: false,
             fix: "Unable to read actual installation permissions; verify App permissions.",
@@ -421,7 +471,10 @@ export function createApp(deps: AppDependencies = {}): Express {
       }
     } catch {
       checks.githubInstalled = { ok: false, fix: "Connect or reinstall the GitHub App." };
-      checks.githubPermissions = { ok: false, fix: "Grant contents: write and pull_requests: write." };
+      checks.githubPermissions = {
+        ok: false,
+        fix: "Grant contents: write, pull_requests: write, and checks: write.",
+      };
     }
 
     try {
@@ -456,7 +509,7 @@ export function createApp(deps: AppDependencies = {}): Express {
         ? modelConfigured
           ? "GROQ_API_KEY and AI_MODEL are configured."
           : "Set AI_MODEL to a Groq model id."
-        : "Set GROQ_API_KEY and AI_MODEL in .env.",
+        : "Set GROQ_API_KEY and AI_MODEL in .env, then restart the backend.",
     };
 
     res.status(200).json({ success: true, data: { checks } });
