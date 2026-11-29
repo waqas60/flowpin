@@ -75,21 +75,47 @@ flowchart TD
 
 ---
 
-## Setup & Scripts
+## How We Used Flagsmith
 
+FlowPin integrates with the **Flagsmith Management REST API** (`Authorization: Api-Key <token>`) with per-user AES-256-GCM encrypted credentials:
+
+- **Projects & Environments (`/api/v1/projects/{projectId}/`, `/environments/`):** Lists all environments in the connected Flagsmith project without exposing client environment keys.
+- **Features (`/api/v1/projects/{projectId}/features/`):** Fetches paginated feature flags to match against scanned source-code references, detect unused flags (0 code references), and create flags from the UI.
+- **Feature States (`/api/v1/environments/{envKey}/featurestates/`):** Compares enabled/disabled states and values across every environment to surface **stale candidates** (flags enabled identically across environments) and capture workflow snapshots.
+- **Safety Boundary:** FlowPin never deletes or mutates Flagsmith flags automatically during PR cleanup—unused or post-PR flag archival remains an explicit human action in Flagsmith.
+
+---
+
+## Setup Steps
+
+### Option A: Zero-Config Demo Mode (No DB or API Keys Required)
 ```bash
-# Install dependencies
 npm install
 npm --prefix frontend install
-
-# Generate Prisma client & apply database migrations
-npm run prisma:generate
-npm run prisma:migrate
-
-# Run backend + frontend in development
-npm run dev
-npm run frontend:dev
-
-# Or run zero-config Demo Mode (no PostgreSQL or API keys required)
 npm run demo
 ```
+
+### Option B: Full Local Setup
+1. **Clone & install dependencies:**
+   ```bash
+   git clone https://github.com/waqas60/flowpin.git
+   cd flowpin
+   npm install
+   npm --prefix frontend install
+   ```
+2. **Configure environment variables:**
+   ```bash
+   cp .env.example .env
+   ```
+   Fill in `DATABASE_URL` (PostgreSQL), `FLOWPIN_ENCRYPTION_KEY` (32-byte hex), `GITHUB_OAUTH_CLIENT_ID` / `GITHUB_OAUTH_CLIENT_SECRET`, `GITHUB_APP_ID` / `GITHUB_PRIVATE_KEY_PATH` / `GITHUB_WEBHOOK_SECRET`, and `GROQ_API_KEY`.
+3. **Prepare PostgreSQL & Prisma:**
+   ```bash
+   npm run prisma:generate
+   npm run prisma:migrate
+   ```
+4. **Start backend & frontend:**
+   ```bash
+   npm run dev
+   npm run frontend:dev
+   ```
+5. **Connect in the UI:** Open `http://localhost:5173`, sign in with GitHub, install the GitHub App on a repository, and enter your **Flagsmith Management API Token** and **Project ID** in the Flagsmith Integration panel.
