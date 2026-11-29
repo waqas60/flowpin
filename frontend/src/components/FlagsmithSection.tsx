@@ -186,7 +186,7 @@ export function FlagsmithSection({
             </button>
           </div>
           <p className="muted" style={{ margin: 0 }}>
-            Credentials are verified on the backend and encrypted at rest using AES-256-GCM.
+            Your API token is verified on the server, encrypted, and never exposed in the browser.
           </p>
         </form>
       )}

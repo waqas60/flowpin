@@ -1,14 +1,21 @@
 import { useState, type FormEvent } from "react";
 import { flowpinApi } from "../api/flowpinApi";
 import type { AuthUser } from "../types/api";
+import { FlowPinLogo } from "./FlowPinLogo";
 import { StatusAlert } from "./StatusBanner";
 
 interface AuthPageProps {
+  initialMode?: "login" | "register";
+  onBack?: () => void;
   onAuthenticated: (user: AuthUser) => void;
 }
 
-export function AuthPage({ onAuthenticated }: AuthPageProps) {
-  const [mode, setMode] = useState<"login" | "register">("login");
+export function AuthPage({
+  initialMode = "login",
+  onBack,
+  onAuthenticated,
+}: AuthPageProps) {
+  const [mode, setMode] = useState<"login" | "register">(initialMode);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -41,10 +48,10 @@ export function AuthPage({ onAuthenticated }: AuthPageProps) {
     <div className="auth-shell">
       <div className="auth-card">
         <div className="auth-brand">
-          <span className="brand-mark">FP</span>
+          <FlowPinLogo size={34} showWordmark={false} />
           <div>
             <strong style={{ fontSize: "1.1rem" }}>FlowPin</strong>
-            <div className="muted">Feature Flag Intelligence &amp; Impact</div>
+            <div className="muted">Sign in to your workspace</div>
           </div>
         </div>
 
@@ -131,6 +138,19 @@ export function AuthPage({ onAuthenticated }: AuthPageProps) {
                 : "Create Account"}
           </button>
         </form>
+
+        {onBack && (
+          <div style={{ marginTop: "1rem", textAlign: "center" }}>
+            <button
+              type="button"
+              className="secondary"
+              onClick={onBack}
+              style={{ width: "100%" }}
+            >
+              ← Back to Home
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

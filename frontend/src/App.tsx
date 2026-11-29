@@ -2,9 +2,11 @@ import { useEffect, useState } from "react";
 import { flowpinApi } from "./api/flowpinApi";
 import { AuthPage } from "./components/AuthPage";
 import { FlagsmithSection } from "./components/FlagsmithSection";
+import { FlowPinLogo } from "./components/FlowPinLogo";
 import { GitHubSection } from "./components/GitHubSection";
+import { LandingPage } from "./components/LandingPage";
 import { ScannerSection } from "./components/ScannerSection";
-import { StatusAlert } from "./components/StatusBanner";
+import { LoadingState, StatusAlert } from "./components/StatusBanner";
 import { WorkflowSection } from "./components/WorkflowSection";
 import type {
   AuthUser,
@@ -24,6 +26,8 @@ interface ToastItem {
 export function App() {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
+  const [unauthView, setUnauthView] = useState<"landing" | "auth">("landing");
+  const [authMode, setAuthMode] = useState<"login" | "register">("login");
 
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
@@ -64,6 +68,7 @@ export function App() {
   async function handleLogout() {
     await flowpinApi.logout().catch(() => {});
     setUser(null);
+    setUnauthView("landing");
     setSelectedOwner("");
     setSelectedRepo("");
     setSelectedBranch("");
@@ -74,14 +79,30 @@ export function App() {
     return (
       <div className="auth-shell">
         <div className="auth-card">
-          <div className="muted">Loading FlowPin workspace...</div>
+          <LoadingState label="Loading FlowPin workspace..." />
         </div>
       </div>
     );
   }
 
   if (!user) {
-    return <AuthPage onAuthenticated={setUser} />;
+    if (unauthView === "landing") {
+      return (
+        <LandingPage
+          onOpenAuth={(mode = "register") => {
+            setAuthMode(mode);
+            setUnauthView("auth");
+          }}
+        />
+      );
+    }
+    return (
+      <AuthPage
+        initialMode={authMode}
+        onBack={() => setUnauthView("landing")}
+        onAuthenticated={setUser}
+      />
+    );
   }
 
   const navItems: Array<{ id: NavTab; label: string }> = [
@@ -94,10 +115,17 @@ export function App() {
 
   return (
     <div className="app-shell">
+      {sidebarOpen && (
+        <div
+          className="sidebar-backdrop"
+          onClick={() => setSidebarOpen(false)}
+          aria-hidden="true"
+        />
+      )}
       <aside className={`sidebar ${sidebarOpen ? "open" : ""}`}>
         <div>
           <div className="auth-brand" style={{ marginBottom: 0 }}>
-            <span className="brand-mark">FP</span>
+            <FlowPinLogo size={32} showWordmark={false} />
             <div>
               <strong>FlowPin</strong>
               <div className="muted" style={{ fontSize: "0.75rem" }}>Flag Intelligence</div>
@@ -153,10 +181,10 @@ export function App() {
           <div className="topbar-meta">
             {health ? (
               <span className={`badge ${health.database.connected ? "ok" : "err"}`}>
-                PostgreSQL: {health.database.state}
+                Workspace: {health.database.connected ? "Ready" : "Unavailable"}
               </span>
             ) : (
-              <span className="badge warn">Checking DB...</span>
+              <span className="badge warn">Checking workspace...</span>
             )}
             <span className={`badge ${githubStatus?.connected ? "ok" : "warn"}`}>
               GitHub: {githubStatus?.connected ? `@${githubStatus.githubLogin}` : "Not connected"}

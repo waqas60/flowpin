@@ -79,7 +79,7 @@ export function WorkflowSection({
   return (
     <section className="card">
       <div className="row" style={{ justifyContent: "space-between" }}>
-        <h2>Workflows &amp; PostgreSQL Snapshots</h2>
+        <h2>Release Snapshots</h2>
         <div className="row" style={{ marginBottom: 0 }}>
           <select
             value={statusFilter}
@@ -115,7 +115,7 @@ export function WorkflowSection({
       {loading && <LoadingState label="Loading persisted snapshots..." />}
 
       {snapshots.length === 0 && !loading ? (
-        <EmptyState label="No workflow snapshots found in PostgreSQL." />
+        <EmptyState label="No release snapshots saved yet." />
       ) : (
         <table>
           <thead>
