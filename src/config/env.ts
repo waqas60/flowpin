@@ -51,10 +51,8 @@ const githubEnvSchema = z.object({
     .string()
     .trim()
     .regex(/^[1-9]\d*$/, "Missing or invalid environment variable: GITHUB_INSTALLATION_ID"),
-  GITHUB_PRIVATE_KEY_PATH: z
-    .string()
-    .trim()
-    .min(1, "Missing required environment variable: GITHUB_PRIVATE_KEY_PATH"),
+  GITHUB_PRIVATE_KEY: z.string().trim().optional(),
+  GITHUB_PRIVATE_KEY_PATH: z.string().trim().optional(),
   GITHUB_OWNER: z.string().trim().optional(),
   GITHUB_REPO: z.string().trim().optional(),
 });
@@ -164,7 +162,8 @@ export function getGitHubConfig(
   const parsed = githubEnvSchema.safeParse({
     GITHUB_APP_ID: env.GITHUB_APP_ID ?? "",
     GITHUB_INSTALLATION_ID: env.GITHUB_INSTALLATION_ID ?? "",
-    GITHUB_PRIVATE_KEY_PATH: env.GITHUB_PRIVATE_KEY_PATH ?? "",
+    GITHUB_PRIVATE_KEY: env.GITHUB_PRIVATE_KEY,
+    GITHUB_PRIVATE_KEY_PATH: env.GITHUB_PRIVATE_KEY_PATH,
     GITHUB_OWNER: env.GITHUB_OWNER,
     GITHUB_REPO: env.GITHUB_REPO,
   });
@@ -172,19 +171,26 @@ export function getGitHubConfig(
     const message = formatZodIssue(parsed.error);
     const code = message.includes("GITHUB_APP_ID")
       ? "INVALID_GITHUB_APP_ID"
-      : message.includes("GITHUB_INSTALLATION_ID")
-        ? "INVALID_GITHUB_INSTALLATION_ID"
-        : "MISSING_GITHUB_PRIVATE_KEY_PATH";
+      : "INVALID_GITHUB_INSTALLATION_ID";
     throw new ConfigurationError(message, code);
   }
 
   let privateKey: string;
-  try {
-    privateKey = readFile(parsed.data.GITHUB_PRIVATE_KEY_PATH, "utf8");
-  } catch {
+  if (parsed.data.GITHUB_PRIVATE_KEY) {
+    privateKey = parsed.data.GITHUB_PRIVATE_KEY.replace(/\\n/g, "\n");
+  } else if (parsed.data.GITHUB_PRIVATE_KEY_PATH) {
+    try {
+      privateKey = readFile(parsed.data.GITHUB_PRIVATE_KEY_PATH, "utf8");
+    } catch {
+      throw new ConfigurationError(
+        "Unable to read GitHub private key file at GITHUB_PRIVATE_KEY_PATH",
+        "INVALID_GITHUB_PRIVATE_KEY"
+      );
+    }
+  } else {
     throw new ConfigurationError(
-      "Unable to read GitHub private key file at GITHUB_PRIVATE_KEY_PATH",
-      "INVALID_GITHUB_PRIVATE_KEY"
+      "Missing required environment variable: GITHUB_PRIVATE_KEY or GITHUB_PRIVATE_KEY_PATH",
+      "MISSING_GITHUB_PRIVATE_KEY_PATH"
     );
   }
 
